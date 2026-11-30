@@ -51,9 +51,15 @@ PREFIXO_CLAN = "[Cl]"
 VARRER_AO_LIGAR = True  # ao ligar, corrige quem já está no servidor com "Guest" no nome
 
 # ---------- Status ----------
-STATUS_INTERVAL = 60  # segundos entre cada troca
+STATUS_INTERVAL = 30  # segundos entre cada troca
 STATUS = [
     ("playing", "Legacy 💖"),
     ("watching", "seus apelidos 👀"),
     ("listening", "pedidos de pão 🍞"),
 ]
+
+# ---------- Boas-vindas (imagem com a foto da pessoa) ----------
+CANAL_BEMVINDO_ID = 1312953083545780224   # ID do canal onde a imagem é enviada (0 = usa o canal de mensagens do sistema)
+MENSAGEM_BEMVINDO = "Seja bem-vindo(a) à **Cidade Legacy**, {mencao}! 🏙️"
+MOSTRAR_NUMERO_MEMBRO = True   # mostra "MEMBRO Nº ..." abaixo do nome
+ESPERAR_BEMVINDO = 0           # segundos de espera antes de enviar (ex.: 10 para esperar o Bloxlink colocar o apelido)
