@@ -14,9 +14,15 @@ GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
 # ---------- Bot ----------
 PREFIX = "+"
 
+# Proprietários do módulo Security em todos os servidores atendidos pelo bot.
+# Use IDs numéricos, sem aspas. Reinicie o bot após alterar esta lista.
+SECURITY_OWNER_IDS: list[int] = [
+    1549372961591660650,
+]
+
 # IDs que podem usar comandos administrativos (além de quem tem permissão de Administrador)
 IDS_AUTORIZADOS: list[int] = [
-    # 123456789012345678,
+    1549372961591660650,
 ]
 
 # IDs prioritários: ignoram o cooldown e a Legacianna os trata pelo título definido aqui
@@ -53,9 +59,10 @@ VARRER_AO_LIGAR = True  # ao ligar, corrige quem já está no servidor com "Gues
 # ---------- Status ----------
 STATUS_INTERVAL = 30  # segundos entre cada troca
 STATUS = [
-    ("playing", "Legacy 💖"),
-    ("watching", "seus apelidos 👀"),
-    ("listening", "pedidos de pão 🍞"),
+    ("playing", "Legacy Guard 🛡️"),
+    ("watching", "a segurança da Cidade Legacy"),
+    ("watching", "os cargos da Legacy"),
+    ("listening", "/painel • Legacy Guard"),
 ]
 
 # ---------- Boas-vindas (imagem com a foto da pessoa) ----------

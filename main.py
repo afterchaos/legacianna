@@ -1,13 +1,12 @@
 import logging
-
 import discord
 from discord.ext import commands
-
+from database import connect_database, close_database
 import config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-8s %(name)s %(message)s")
 
-EXTENSOES = ("cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo")
+EXTENSOES = ("cogs.security", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo")
 
 
 class Legacianna(commands.Bot):
@@ -18,8 +17,17 @@ class Legacianna(commands.Bot):
         super().__init__(command_prefix=config.PREFIX, intents=intents, help_command=None)
 
     async def setup_hook(self):
+        await connect_database()
         for ext in EXTENSOES:
             await self.load_extension(ext)
+
+    async def close(self):
+        try:
+            for extension in tuple(self.extensions):
+                await self.unload_extension(extension)
+            await super().close()
+        finally:
+            await close_database()
 
     async def on_ready(self):
         print(f"{self.user} está online! 🍞💖")
@@ -29,7 +37,7 @@ class Legacianna(commands.Bot):
             return
         logging.getLogger("legacianna").error("Erro no comando %s: %s", ctx.command, error)
 
-
+    
 def main():
     if not config.DISCORD_BOT_TOKEN:
         raise SystemExit("DISCORD_BOT_TOKEN não encontrado no .env")

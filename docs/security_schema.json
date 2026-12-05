@@ -1,0 +1,504 @@
+{
+  "columns": [
+    {
+      "table_name": "protected_roles",
+      "column_name": "guild_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "protected_roles",
+      "column_name": "role_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "protected_roles",
+      "column_name": "requires_approval",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "true",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "protected_roles",
+      "column_name": "added_by",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "protected_roles",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_permissions",
+      "column_name": "guild_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_permissions",
+      "column_name": "user_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_permissions",
+      "column_name": "role_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_permissions",
+      "column_name": "can_grant",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_permissions",
+      "column_name": "can_revoke",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "YES",
+      "identity_generation": "ALWAYS"
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "guild_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "requester_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "target_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "role_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "reason",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "status",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'pending'::text",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "reviewed_by",
+      "data_type": "bigint",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "reviewed_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "expires_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "(now() + '24:00:00'::interval)",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "operation",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'grant'::text",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "channel_id",
+      "data_type": "bigint",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "message_id",
+      "data_type": "bigint",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "role_requests",
+      "column_name": "execution_state",
+      "data_type": "jsonb",
+      "is_nullable": "NO",
+      "column_default": "'{}'::jsonb",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_logs",
+      "column_name": "id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "YES",
+      "identity_generation": "ALWAYS"
+    },
+    {
+      "table_name": "security_logs",
+      "column_name": "guild_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_logs",
+      "column_name": "executor_id",
+      "data_type": "bigint",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_logs",
+      "column_name": "target_id",
+      "data_type": "bigint",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_logs",
+      "column_name": "role_id",
+      "data_type": "bigint",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_logs",
+      "column_name": "action",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_logs",
+      "column_name": "details",
+      "data_type": "jsonb",
+      "is_nullable": "NO",
+      "column_default": "'{}'::jsonb",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_logs",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "guild_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "enabled",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "lockdown",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "log_channel_id",
+      "data_type": "bigint",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "approval_channel_id",
+      "data_type": "bigint",
+      "is_nullable": "YES",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "contain_unknown",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "restore_removals",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "request_ttl",
+      "data_type": "integer",
+      "is_nullable": "NO",
+      "column_default": "86400",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "security_settings",
+      "column_name": "mass_threshold",
+      "data_type": "integer",
+      "is_nullable": "NO",
+      "column_default": "5",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "trusted_users",
+      "column_name": "guild_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "trusted_users",
+      "column_name": "user_id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "trusted_users",
+      "column_name": "trust_level",
+      "data_type": "smallint",
+      "is_nullable": "NO",
+      "column_default": "1",
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "trusted_users",
+      "column_name": "added_by",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": null,
+      "is_identity": "NO",
+      "identity_generation": null
+    },
+    {
+      "table_name": "trusted_users",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
+      "is_identity": "NO",
+      "identity_generation": null
+    }
+  ],
+  "constraints": [
+    {
+      "table_name": "protected_roles",
+      "definition": "PRIMARY KEY (guild_id, role_id)"
+    },
+    {
+      "table_name": "role_permissions",
+      "definition": "FOREIGN KEY (guild_id, role_id) REFERENCES protected_roles(guild_id, role_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "role_permissions",
+      "definition": "FOREIGN KEY (guild_id, user_id) REFERENCES trusted_users(guild_id, user_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "role_permissions",
+      "definition": "PRIMARY KEY (guild_id, user_id, role_id)"
+    },
+    {
+      "table_name": "role_requests",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "role_requests",
+      "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'denied'::text, 'expired'::text, 'executed'::text, 'failed'::text])))"
+    },
+    {
+      "table_name": "security_logs",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "security_settings",
+      "definition": "PRIMARY KEY (guild_id)"
+    },
+    {
+      "table_name": "trusted_users",
+      "definition": "PRIMARY KEY (guild_id, user_id)"
+    },
+    {
+      "table_name": "trusted_users",
+      "definition": "CHECK (((trust_level >= 1) AND (trust_level <= 3)))"
+    }
+  ],
+  "rls": [
+    {
+      "table_name": "protected_roles",
+      "rls": true
+    },
+    {
+      "table_name": "role_permissions",
+      "rls": true
+    },
+    {
+      "table_name": "role_requests",
+      "rls": true
+    },
+    {
+      "table_name": "security_logs",
+      "rls": true
+    },
+    {
+      "table_name": "security_settings",
+      "rls": true
+    },
+    {
+      "table_name": "trusted_users",
+      "rls": true
+    }
+  ]
+}
