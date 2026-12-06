@@ -204,7 +204,7 @@ class SpamTracker:
         self.entries = OrderedDict()
         self.capacity = capacity
 
-    def check(self, guild_id, user_id, message_id, text, settings, *, edited=False, now=None, channel_id=None):
+    def check(self, guild_id, user_id, message_id, text, settings, *, edited=False, now=None, channel_id=None, media_count=0):
         now = monotonic() if now is None else now
         key = (guild_id, user_id)
         records = self.entries.pop(key, deque(maxlen=100))
@@ -212,17 +212,23 @@ class SpamTracker:
             records.popleft()
         fingerprint = normalize(text).strip()
         digest = hashlib.blake2b(fingerprint.encode('utf-8'), digest_size=16).digest()
+        link_units = len(link_targets(text)) + media_count
         if not edited and not any(item[1] == message_id for item in records):
-            records.append((now, message_id, digest, channel_id))
+            records.append((now, message_id, digest, channel_id, link_units))
+        elif edited:
+            for index, record in enumerate(records):
+                if record[1] == message_id:
+                    records[index] = (record[0], message_id, digest, channel_id, max(record[4], link_units))
+                    break
         self.entries[key] = records
         while len(self.entries) > self.capacity:
             self.entries.popitem(last=False)
         checks = [
             (not edited and len(records) >= settings['flood_count'], 'Flood de mensagens'),
-            (not edited and sum(item[2] == digest for item in records) >= settings['repeat_count'], 'Mensagens repetidas'),
+            (not edited and bool(fingerprint) and sum(item[2] == digest for item in records) >= settings['repeat_count'], 'Mensagens repetidas'),
             (len(re.findall(r'<@!?\d+>|<@&\d+>|@everyone|@here', text)) >= settings['mention_count'], 'Menções excessivas'),
             (len(re.findall(r'<a?:\w+:\d+>|[\U0001F000-\U0001FAFF\u2600-\u27BF]', text)) >= settings['emoji_count'], 'Emojis excessivos'),
-            (len(link_targets(text)) >= settings['link_count'], 'Spam de links'),
+            (link_units > 0 and max(link_units, sum(item[4] for item in records)) >= settings['link_count'], 'Spam de links'),
             (bool(re.search(r'(.)\1{' + str(settings['repeated_chars'] - 1) + r',}', fingerprint)), 'Caracteres repetidos'),
         ]
         return next((Finding('spam', 'light', reason) for match, reason in checks if match), None)
@@ -234,6 +240,8 @@ class SpamTracker:
         if reason == 'Mensagens repetidas':
             digest = next((record[2] for record in records if record[1] == message_id), None)
             return [(record[3], record[1]) for record in records if record[2] == digest]
+        if reason == 'Spam de links':
+            return [(record[3], record[1]) for record in records if record[4] > 0]
         return []
 
 

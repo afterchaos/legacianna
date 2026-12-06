@@ -42,7 +42,8 @@ o código existente já os habilita. Preserve as permissões do Módulo 01.
 Administradores, proprietário do servidor e `SECURITY_OWNER_IDS` podem usar
 comandos e controles do AutoMod. Cada interação verifica a autorização novamente.
 Painéis são privados e expiram em cinco minutos. As exceções abaixo liberam
-somente links; não concedem acesso administrativo nem isenção de conteúdo/spam.
+links e GIFs/figurinhas animadas individuais; não concedem acesso administrativo
+nem isenção de conteúdo/spam.
 
 ## Comandos
 
@@ -120,7 +121,7 @@ Inclua IDs numéricos. Um canal liberado também libera suas threads.
 | `repeat_count` | 3 | 2–30 mensagens iguais na janela |
 | `mention_count` | 6 | 1–100 menções por mensagem |
 | `emoji_count` | 20 | 1–200 emojis por mensagem |
-| `link_count` | 4 | 1–50 links por mensagem |
+| `link_count` | 4 | 1–50 links/GIFs, somados na janela configurada ou em uma única mensagem |
 | `repeated_chars` | 20 | 5–200 caracteres iguais seguidos |
 | `second_minutes` | 5 | 1–40320 minutos; timeout inicial por spam e segunda infração leve |
 | `third_minutes` | 30 | 1–40320 minutos; terceira infração leve e posteriores |
@@ -129,7 +130,23 @@ Inclua IDs numéricos. Um canal liberado também libera suas threads.
 
 Os limites disparam ao atingir a quantidade configurada. Emojis Unicode e
 emojis personalizados são contados por componentes; sequências compostas
-podem valer mais de um. Contadores de flood e repetição reiniciam com o processo.
+podem valer mais de um. Contadores de flood, repetição e links/GIFs reiniciam com o processo.
+
+GIFs do seletor do Discord (Tenor/Giphy), anexos GIF, embeds animados (`gifv`) e
+figurinhas APNG/Lottie/GIF são identificados por metadados, sem baixar o conteúdo.
+Sem uma exceção ou domínio de origem autorizado, são bloqueados como links.
+Imagens e figurinhas estáticas não são bloqueadas por essa regra. GIF sem origem
+identificável exige exceção por canal, cargo ou usuário.
+
+O limite `link_count` soma mídias e links diferentes enviados pelo mesmo membro
+em qualquer canal, dentro de `window_seconds`. O padrão é **4 em 10 segundos**.
+Não depende de repetir o mesmo endereço. Domínios liberados e exceções de links
+continuam sujeitos a esse limite. Uma URL e o embed do mesmo GIF contam uma vez.
+Ao atingir o limite, a limpeza inclui as mensagens com links/GIFs daquela janela,
+respeitando a prioridade de retirada de cargos e timeout. Edições do mesmo ID
+atualizam a contagem sem adicionar outra mensagem, incluindo embeds e anexos
+que aparecem após o envio. `/automod test` continua aceitando apenas texto;
+metadados de GIFs são verificados no fluxo real de mensagens.
 
 ## Detecção, contexto e privacidade
 
@@ -191,7 +208,8 @@ oito segundos e pausa de 30 segundos após falha. Os filtros locais continuam
 operando com a IA desabilitada, sem chave ou indisponível. Não há banimento automático.
 
 Nenhum filtro garante reconhecer toda linguagem, dado sensível, imagem ou novo
-tipo de burla. Anexos, áudio, imagens e destinos de links não são analisados.
+tipo de burla. O conteúdo de anexos, áudio, imagens e destinos de links não é
+analisado; a identificação de GIFs usa somente os metadados fornecidos pelo Discord.
 Sem IA, a cobertura contextual se limita às regras e à lista administrativa;
 mesmo com IA, textos inconclusivos exigem revisão humana. Comece em observação.
 
@@ -322,8 +340,8 @@ reversão, indisponibilidade da IA e regressão do Módulo 01. Não acessam Disc
 Groq ou o banco de produção. A migration e as permissões reais precisam ser
 validadas no ambiente de homologação antes da ativação com punições.
 
-Validação atual: **250 testes aprovados**, sendo 169 testes existentes e
-81 novos. A verificação `git diff --check` também passou. Os testes adicionais
+Validação atual: **282 testes aprovados** no projeto. A verificação
+`git diff --check` também passou. Os testes adicionais
 simulam rajadas de até 3000 mensagens coletadas durante contenção bloqueada e
 apagadas após liberar as tentativas de contenção/timeout, limpeza
 entre canais, mensagens de outros membros, repetição, modo de observação,
@@ -337,10 +355,11 @@ falhas temporárias, fallback individual e limites de memória.
 - `cogs/automod.py`: comandos, painéis e captura de mensagens/edições.
 - `automod/cleanup.py`: limpeza em lote, deduplicação e retentativas.
 - `automod/matching.py`: vocabulários em cache para normalização e tolerância limitada a erros de digitação.
+- `automod/media.py`: identificação de GIFs e figurinhas animadas por metadados.
 - `security/presentation.py`: identificação da contenção por spam no histórico de segurança.
 - `main.py`: carregamento do módulo e funcionamento sem chave da IA.
 - `ai/groq_client.py`, `ai/persona.py`, `cogs/ia.py`: proteção de conteúdo sensível
   no envio ao serviço externo e no prompt de conhecimento.
 - `migrations/004_automod.sql`: duas tabelas, índice, unicidade e RLS.
-- `tests/test_automod.py`, `tests/test_automod_cleanup.py`: testes novos.
+- `tests/test_automod.py`, `tests/test_automod_cleanup.py`, `tests/test_automod_media.py`: testes novos de mensagens, limpeza e mídias.
 - `docs/AUTOMOD.md`, `README.md`, `docs/PROTECAO.md`: instruções atualizadas.

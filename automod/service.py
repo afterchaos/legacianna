@@ -13,6 +13,7 @@ import discord
 import database
 from automod.classifier import Classifier
 from automod.cleanup import DeferredCleanup
+from automod.media import animated_media
 from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, safe_for_ai
 from security.audit import embed
 from security.policy import is_security_owner, sensitive
@@ -66,9 +67,10 @@ class AutomodService:
 
     async def analyze(self, message, settings, *, edited=False, test=False):
         text = message.content
+        media_count, media_targets = animated_media(message)
         tracker = SpamTracker() if test else self.spam
         spam = tracker.check(message.guild.id, message.author.id, message.id, text, settings,
-            edited=edited, channel_id=message.channel.id)
+            edited=edited, channel_id=message.channel.id, media_count=media_count)
         finding = content_finding(text, settings)
         if finding and finding.severity != 'light' and finding.source != 'review':
             return replace(finding, spam=spam is not None)
@@ -79,8 +81,9 @@ class AutomodService:
         link_exception = (message.author.id in settings['users'] or message.channel.id in settings['channels'] or
             getattr(message.channel, 'parent_id', None) in settings['channels'] or
             any(role.id in settings['roles'] for role in getattr(message.author, 'roles', [])))
-        if not link_exception and any(not allowed_link(host, path, settings) for host, path in link_targets(text)):
-            return Finding('links', 'light', 'Link não autorizado')
+        targets = link_targets(text) + media_targets
+        if not link_exception and (any(not allowed_link(host, path, settings) for host, path in targets) or (media_count and not media_targets)):
+            return Finding('links', 'light', 'GIF ou figurinha animada não autorizado' if media_count else 'Link não autorizado')
         if settings['ai_enabled']:
             return await self.classifier.classify(text)
         return None
@@ -146,7 +149,7 @@ class AutomodService:
         if last is None or (monotonic() - last[0] >= settings['window_seconds'] and (last[2] is None or last[2].ready)):
             return False
         spam = self.spam.check(message.guild.id, message.author.id, message.id, message.content,
-            settings, edited=edited, channel_id=message.channel.id)
+            settings, edited=edited, channel_id=message.channel.id, media_count=animated_media(message)[0])
         if spam is None:
             return False
         content = content_finding(message.content, settings)

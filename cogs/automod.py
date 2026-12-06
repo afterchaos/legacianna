@@ -222,14 +222,17 @@ class Automod(commands.GroupCog, group_name='automod', group_description='Modera
 
     @commands.Cog.listener()
     async def on_raw_message_edit(self, payload):
-        # Fetch only uncached edits that actually change textual content.
-        if not self.ready or not payload.guild_id or 'content' not in payload.data:
+        if not self.ready or not payload.guild_id or not {'content', 'embeds', 'attachments'}.intersection(payload.data):
             return
         if payload.cached_message:
             message = payload.cached_message
             updated = SimpleNamespace(id=message.id, guild=message.guild, author=message.author,
-                channel=message.channel, webhook_id=message.webhook_id, content=payload.data['content'], delete=message.delete)
-            if updated.content != message.content:
+                channel=message.channel, webhook_id=message.webhook_id, content=payload.data.get('content', message.content), delete=message.delete,
+                attachments=[SimpleNamespace(filename=item.get('filename', ''), content_type=item.get('content_type'), url=item.get('url', ''))
+                    for item in payload.data['attachments']] if 'attachments' in payload.data else getattr(message, 'attachments', ()),
+                embeds=[discord.Embed.from_dict(item) for item in payload.data['embeds']] if 'embeds' in payload.data else getattr(message, 'embeds', ()),
+                stickers=getattr(message, 'stickers', ()))
+            if updated.content != message.content or {'embeds', 'attachments'}.intersection(payload.data):
                 self.enqueue(updated, True)
             return
         settings = await self.repo.settings(payload.guild_id)

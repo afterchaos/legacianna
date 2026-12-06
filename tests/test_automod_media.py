@@ -1,0 +1,113 @@
+import copy
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
+
+import discord
+
+from automod.media import animated_media
+from automod.rules import DEFAULTS, SpamTracker
+from automod.service import AutomodService
+from cogs.automod import Automod
+
+
+class MediaTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.settings = copy.deepcopy(DEFAULTS)
+        self.service = AutomodService(NS(), NS())
+
+    def message(self, **changes):
+        data = dict(id=1, content='', author=NS(id=2, roles=[], bot=False), channel=NS(id=3),
+            guild=NS(id=10), attachments=[], embeds=[], stickers=[], webhook_id=None, delete=AsyncMock())
+        data.update(changes)
+        return NS(**data)
+
+    async def test_tenor_and_giphy_links_are_detected(self):
+        for url in ['https://tenor.com/view/reaction-123456', 'https://giphy.com/gifs/reaction-ABC',
+                    'https://media.discordapp.net/attachments/123/456/reaction.gif']:
+            with self.subTest(url=url):
+                finding = await self.service.analyze(self.message(content=url), self.settings, test=True)
+                self.assertEqual(finding.category, 'links')
+
+    async def test_gif_attachment_without_text_is_blocked(self):
+        message = self.message(attachments=[NS(filename='reaction.GIF', content_type=None, url='https://cdn.discordapp.com/attachments/123/reaction.gif')])
+        finding = await self.service.analyze(message, self.settings)
+        self.assertEqual(finding.category, 'links')
+        self.assertIn('GIF', finding.reason)
+
+    async def test_native_gif_embed_without_text_is_blocked(self):
+        embed = discord.Embed.from_dict({'type': 'gifv', 'url': 'https://tenor.com/view/reaction-123',
+            'video': {'url': 'https://media.tenor.com/reaction.mp4'}})
+        finding = await self.service.analyze(self.message(embeds=[embed]), self.settings)
+        self.assertEqual(finding.category, 'links')
+
+    async def test_animated_stickers_are_blocked_and_static_stickers_are_allowed(self):
+        for format_type in (discord.StickerFormatType.apng, discord.StickerFormatType.lottie, discord.StickerFormatType.gif):
+            message = self.message(stickers=[NS(format=format_type, url='https://cdn.discordapp.com/stickers/123')])
+            finding = await self.service.analyze(message, self.settings, test=True)
+            self.assertEqual(finding.category, 'links')
+        message = self.message(stickers=[NS(format=discord.StickerFormatType.png)])
+        self.assertIsNone(await self.service.analyze(message, self.settings, test=True))
+
+    async def test_normal_image_uploads_are_not_blocked(self):
+        message = self.message(attachments=[NS(filename='foto.png', content_type='image/png')])
+        self.assertIsNone(await self.service.analyze(message, self.settings))
+
+    async def test_link_exceptions_and_domains_allow_individual_gifs(self):
+        message = self.message(attachments=[NS(filename='reaction.gif', content_type='image/gif', url='https://cdn.discordapp.com/reaction.gif')])
+        for changes in ({'users': [2]}, {'channels': [3]}, {'domains': ['discordapp.com']}):
+            finding = await self.service.analyze(message, {**self.settings, **changes}, test=True)
+            self.assertIsNone(finding)
+        message.author.roles = [NS(id=7)]
+        self.assertIsNone(await self.service.analyze(message, {**self.settings, 'roles': [7]}, test=True))
+
+    async def test_provider_allowlist_does_not_require_internal_cdn_domains(self):
+        embed = discord.Embed.from_dict({'type': 'gifv', 'url': 'https://tenor.com/view/reaction-123',
+            'video': {'url': 'https://media.tenor.com/reaction.mp4'}})
+        self.assertIsNone(await self.service.analyze(self.message(embeds=[embed]),
+            {**self.settings, 'domains': ['tenor.com']}, test=True))
+        count, _ = animated_media(self.message(content='https://tenor.com/view/reaction-123', embeds=[embed]))
+        tracker = SpamTracker()
+        self.assertIsNone(tracker.check(10, 2, 1, 'https://tenor.com/view/reaction-123', self.settings, media_count=count))
+        self.assertEqual(tracker.entries[(10, 2)][0][4], 1)
+
+    async def test_mixed_links_and_uploaded_gifs_are_added_together(self):
+        message = self.message(content='https://example.test/1 https://example.test/2',
+            attachments=[NS(filename=f'reaction-{number}.gif', content_type='image/gif',
+                url=f'https://cdn.discordapp.com/reaction-{number}.gif') for number in (1, 2)])
+        finding = await self.service.analyze(message, self.settings, test=True)
+        self.assertEqual((finding.category, finding.reason), ('spam', 'Spam de links'))
+
+    async def test_distinct_allowed_links_trigger_window_spam(self):
+        settings = {**self.settings, 'domains': ['example.test']}
+        for number in range(1, 5):
+            finding = await self.service.analyze(self.message(id=number, content=f'https://example.test/{number}'), settings)
+            if number < 4:
+                self.assertIsNone(finding)
+            else:
+                self.assertEqual((finding.category, finding.reason), ('spam', 'Spam de links'))
+
+    async def test_embeds_and_attachments_added_after_send_are_checked(self):
+        cog = Automod(NS())
+        cog.ready = True
+        message = self.message()
+        for data in [{'embeds': [{'type': 'gifv', 'url': 'https://tenor.com/view/reaction-123'}]},
+            {'attachments': [{'filename': 'reaction.gif', 'content_type': 'image/gif', 'url': 'https://cdn.discordapp.com/reaction.gif'}]}]:
+            await cog.on_raw_message_edit(NS(guild_id=10, cached_message=message, data=data))
+            updated, edited = cog.queue.get_nowait()
+            self.assertTrue(edited)
+            self.assertEqual((await self.service.analyze(updated, self.settings, test=True)).category, 'links')
+            cog.queue.task_done()
+
+    def test_edit_does_not_count_the_same_link_twice(self):
+        tracker = SpamTracker()
+        tracker.check(10, 2, 1, 'https://example.test/1', self.settings, now=0)
+        tracker.check(10, 2, 1, 'https://example.test/1', self.settings, now=1, edited=True)
+        self.assertEqual(len(tracker.entries[(10, 2)]), 1)
+        self.assertEqual(tracker.entries[(10, 2)][0][4], 1)
+
+    def test_link_spam_window_expires(self):
+        tracker = SpamTracker()
+        for number in (1, 2, 3):
+            self.assertIsNone(tracker.check(10, 2, number, f'https://example.test/{number}', self.settings, now=number))
+        self.assertIsNone(tracker.check(10, 2, 4, 'https://example.test/4', self.settings, now=30))

@@ -175,6 +175,20 @@ class FloodPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[:3], ['roles', 'timeout', 'delete'])
         self.assertFalse(self.channels[3].messages)
 
+    async def test_different_gifs_do_not_bypass_spam_with_role_exception(self):
+        self.author.roles = [NS(id=55)]
+        self.repo.config['roles'] = [55]
+        for number in range(4):
+            message = self.message('')
+            message.attachments = [NS(filename=f'reaction-{number}.gif', content_type='image/gif',
+                url=f'https://cdn.discordapp.com/attachments/123/reaction-{number}.gif')]
+            self.cog.enqueue(message)
+        await self.drain()
+        self.assertFalse(self.channels[3].messages)
+        self.cog.service.contain_spammer.assert_awaited_once()
+        self.member.timeout.assert_awaited_once()
+        self.assertEqual(len(self.repo.records), 1)
+
     async def test_failed_containment_and_timeout_still_release_cleanup(self):
         self.cog.service.contain_spammer.side_effect = OSError('unavailable')
         self.member.timeout.side_effect = discord.Forbidden(NS(status=403, reason='Forbidden'), 'hierarchy')
