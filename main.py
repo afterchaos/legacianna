@@ -6,13 +6,14 @@ import config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-8s %(name)s %(message)s")
 
-EXTENSOES = ("cogs.security", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo")
+EXTENSOES = ("cogs.security", "cogs.automod", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo")
 
 
 class Legacianna(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.members = True          # ativar também no Developer Portal
+        intents.moderation = True
         intents.message_content = True  # ativar também no Developer Portal
         super().__init__(command_prefix=config.PREFIX, intents=intents, help_command=None)
 
@@ -42,7 +43,7 @@ def main():
     if not config.DISCORD_BOT_TOKEN:
         raise SystemExit("DISCORD_BOT_TOKEN não encontrado no .env")
     if not config.GROQ_API_KEY:
-        raise SystemExit("GROQ_API_KEY não encontrado no .env")
+        logging.getLogger('legacianna').warning('GROQ_API_KEY ausente: IA indisponível; filtros locais continuam ativos.')
     Legacianna().run(config.DISCORD_BOT_TOKEN, log_handler=None)
 
 

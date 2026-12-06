@@ -13,7 +13,7 @@ class LimitModal(discord.ui.Modal):
     def __init__(self, panel):
         super().__init__(title='Limite de alterações em massa', timeout=300)
         self.panel = panel
-        self.limit = discord.ui.TextInput(label='Quantos cargos em 15 segundos? (2 a 100)',
+        self.limit = discord.ui.TextInput(label='Quantas ações por tipo em 15s? (2 a 100)',
             default=str(panel.settings['mass_threshold']), max_length=3)
         self.add_item(self.limit)
 
@@ -95,14 +95,15 @@ class ProtectionPanel(discord.ui.View):
                 for row in self.rows]
             return embed('Histórico da proteção', f'Página {self.page}. Os registros antigos foram preservados.',
                 fields=fields or [('Histórico', 'Nenhum registro nesta página.', False)], neutral=True)
-        return embed('Configurações da proteção' if self.section == 'settings' else 'Proteção de cargos',
+        return embed('Configurações da proteção' if self.section == 'settings' else 'Proteção do servidor',
             'Escolha o canal e o ajuste que deseja alterar.' if self.section == 'settings' else 'Use o menu para escolher o que deseja fazer.', neutral=True,
             fields=[('Proteção', 'Ligada' if self.settings['enabled'] else 'Desligada', True),
-                ('Limite em massa', f'{self.settings["mass_threshold"]} cargos em 15 segundos', True),
+                ('Limite em massa', f'{self.settings["mass_threshold"]} ações por tipo em 15 segundos', True),
+                ('Ações em massa', 'Cargos alterados, membros em timeout ou canais excluídos. Contagens separadas por tipo e responsável.', False),
                 ('Punir ativação de Administrador', 'Ativada' if self.settings.get('block_admin_activation', False) else 'Desativada', True),
                 ('Devolução de cargos', 'Somente cargos protegidos, quando seguros e removidos sem autorização.', False),
                 ('Canal de avisos', reference(self.settings['log_channel_id'], 'channel'), False),
-                ('Ao atingir o limite', 'Soma cargos dados e retirados. O bot tenta remover Administrador/Gerenciar cargos do responsável e desfazer concessões. Cargos comuns removidos não são devolvidos.', False),
+                ('Ao atingir o limite', 'Cargos: soma concessões e retiradas e tenta desfazer concessões. Timeouts/canais: retira cargos sensíveis do responsável e tenta reverter os timeouts confirmados. Canais excluídos não são recriados.', False),
                 ('Limites de segurança', 'Proprietários são isentos. A autoria precisa ser confirmada e o bot precisa estar acima dos cargos. '
                  'Cargos sensíveis removidos não são devolvidos automaticamente.', False)],
             footer='Cidade Legacy • Configurações salvas ao alterar • Painel válido por 15 minutos')
@@ -161,7 +162,7 @@ class ProtectionPanel(discord.ui.View):
                 elif value in {'admin_on', 'admin_off'}:
                     await self.save(i, {'block_admin_activation': value == 'admin_on'})
             self.add_item(PanelSelect(setting, placeholder='Qual ajuste deseja alterar?', row=2, options=[
-                discord.SelectOption(label='Alterar limite em massa', value='limit', description=f'Atual: {self.settings["mass_threshold"]} cargos em 15 segundos'),
+                discord.SelectOption(label='Alterar limite em massa', value='limit', description=f'Atual: {self.settings["mass_threshold"]} ações por tipo em 15 segundos'),
                 discord.SelectOption(label='Desativar punição por ativar Admin' if self.settings.get('block_admin_activation', False)
                     else 'Ativar punição por ativar Admin',
                     value='admin_off' if self.settings.get('block_admin_activation', False) else 'admin_on',

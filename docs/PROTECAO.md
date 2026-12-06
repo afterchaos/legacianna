@@ -1,11 +1,12 @@
-# Proteção de cargos
+# Proteção do servidor
 
 ## Configurar
 
 1. Deixe o cargo do bot acima dos administradores que ele deverá conter.
 2. Dê ao bot **Gerenciar cargos** e **Ver registro de auditoria**.
+   Para reverter timeouts em massa, dê também **Moderar membros**.
 3. Reinicie pelo `main.py`. Como proprietário, execute `+sincronizar` para remover
-   os comandos antigos deste servidor e manter somente `/painel`.
+   os comandos antigos deste servidor e registrar `/painel` e `/automod`.
 4. Abra `/painel`, escolha **Configurações** no menu, defina o canal de avisos e confira o limite.
 5. Volte a **Visão geral** pelo menu e clique em **Ligar proteção**, se estiver desligada.
 
@@ -38,6 +39,58 @@ Ao atingir o limite:
 
 A contenção em massa não devolve cargos removidos. A devolução é feita exclusivamente
 pela proteção individual dos cargos cadastrados, com verificação de autorização e segurança.
+
+## Timeouts e canais em massa
+
+A proteção do `/painel` agora inclui timeouts aplicados a vários membros e exclusão
+de vários canais. Usa o mesmo `mass_threshold` salvo, padrão de **5 ações em 15
+segundos**, com contagens separadas para cargos, timeouts e canais. Para timeouts,
+conta membros distintos por responsável; alterar várias vezes o timeout de um único
+membro não constitui uma operação em massa. Reduções e remoções de timeout não contam.
+
+Os novos detectores recebem `on_audit_log_entry_create`, com ID da ação, responsável,
+alvo e horário fornecidos pelo Discord. Não atribuem a ação a alguém por proximidade
+de horário. Sem autoria disponível, registram e avisam sem punir. Eventos antigos
+não geram contenção. O intent **Guild Moderation** está habilitado no código;
+o bot precisa de **Ver registro de auditoria** para receber os eventos.
+
+Ao atingir o limite, primeiro tenta retirar os cargos sensíveis do responsável:
+Administrador, Gerenciar cargos/servidor/canais/webhooks, Banir membros, Expulsar
+membros, Moderar membros e Mencionar everyone. Cargos comuns ficam intactos.
+São mantidas as isenções do dono do servidor, `SECURITY_OWNER_IDS` e do próprio bot.
+Outros administradores e bots também estão sujeitos a essa proteção.
+
+Em seguida, nos ataques por timeout, tenta restaurar a situação anterior dos membros
+afetados na janela. Um timeout legítimo que existia antes do ataque é preservado.
+Só há reversão se o timeout atual ainda corresponde ao confirmado na auditoria;
+mudanças posteriores e independentes de outros moderadores são preservadas.
+Se o responsável receber privilégios novamente durante o incidente e continuar
+agindo, a retirada é tentada novamente.
+
+**Canais apagados e suas mensagens não são recriados.** A contenção de exclusão de
+canais procura impedir a continuação do ataque retirando os poderes do responsável.
+Ela reage depois que as primeiras ações já aconteceram; não bloqueia previamente
+uma chamada feita por outro administrador ao Discord.
+
+Para usar, reinicie o bot, abra `/painel`, configure o canal de avisos e ligue a
+proteção. Se já estiver ligada, os detectores novos passam a funcionar após reiniciar.
+O limite salvo é mantido. Não há novos comandos nem migration SQL. Intents de
+membros e as permissões já usadas pelo Módulo 01 continuam necessários.
+
+Tentativas e resultados ficam em `security_logs` e no canal de avisos, com executor,
+IDs da auditoria, alvos, cargos retirados, falhas e quantidade de timeouts revertidos.
+Existem dois workers e fila de até 512 eventos; os caches são limitados a 2048 chaves,
+com até 256 eventos por grupo. Sobrecarga gera o aviso de fila de segurança existente.
+Contadores são locais ao processo e reiniciam junto com o bot; atrasos, desconexão,
+permissões e limites da API podem impedir a identificação ou contenção de um ataque.
+Revisar os avisos e a hierarquia continua necessário.
+
+Arquivos: `security/mass_actions.py`, `security/mass_protection.py`, `cogs/security.py`,
+`cogs/protection_panel.py`, `security/presentation.py` e `main.py`. Testes específicos
+em `tests/test_mass_actions.py`, com ajuste da descrição de limite no teste do painel.
+Validação: **269 testes aprovados**, incluindo 19 testes novos de ações em massa,
+compilação Python e `git diff --check`. Os testes simulam Discord e banco; não houve
+acesso ao servidor, alteração no banco remoto ou deploy.
 
 Os cargos comuns do responsável são preservados. Se alguém devolver poder ao
 responsável enquanto ele continua alterando cargos no incidente, o bot verifica

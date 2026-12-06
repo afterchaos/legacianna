@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from ai.conhecimento import listar
+from automod.rules import safe_for_ai
 
 ARQ_PERSONALIDADE = Path(__file__).resolve().parent.parent / "data" / "personalidade.txt"
 
@@ -47,7 +48,8 @@ def _abreviar(fatos: list[str]) -> tuple[list[str], dict[str, str]]:
         mapa[nome] = real
         return f"[{nome}]"
 
-    return [_MENCAO.sub(trocar, f) for f in fatos], mapa
+    converted = [_MENCAO.sub(trocar, f) for f in fatos]
+    return [fact for fact in converted if safe_for_ai(fact)], mapa
 
 
 def restaurar_mencoes(texto: str) -> str:

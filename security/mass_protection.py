@@ -135,13 +135,13 @@ class MassRoleProtection:
                     'Apenas cargos de poder gerenciáveis são removidos; cargos comuns do responsável são preservados.', False)])
 
     async def strip_powers(self, guild, actor_id, audit_id, *, protected_action=None, observed=None,
-                           verified=None, admin_activation=False):
+                           verified=None, admin_activation=False, power_mask=POWER_MASK):
         removed, failed = [], []
         if is_security_owner(guild, actor_id) or actor_id == self.service.bot.user.id:
             return removed, failed
         actor, roles = await asyncio.gather(self.service.fresh(guild, actor_id), guild.fetch_roles())
         ids = {role.id for role in actor.roles}
-        dangerous = [role for role in roles if role.id in ids and role.permissions.value & POWER_MASK]
+        dangerous = [role for role in roles if role.id in ids and role.permissions.value & power_mask]
         reason = (f'Legacy admin activation #{audit_id}' if admin_activation else
                   f'Legacy protected penalty #{audit_id}' if protected_action else f'Legacy anti-mass #{audit_id}')
         for role in dangerous:

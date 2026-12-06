@@ -55,7 +55,7 @@ class ProtectionPanelTests(unittest.IsolatedAsyncioTestCase):
     async def test_limits_are_saved_and_invalid_limits_rejected(self):
         await self.panel.save(self.interaction, {'mass_threshold': 8})
         self.assertEqual(self.repo.config['mass_threshold'], 8)
-        self.assertIn('8 cargos em 15 segundos', str(self.panel.card().to_dict()))
+        self.assertIn('8 ações por tipo em 15 segundos', str(self.panel.card().to_dict()))
         with self.assertRaises(SecurityError):
             await self.panel.save(self.interaction, {'mass_threshold': 1})
 

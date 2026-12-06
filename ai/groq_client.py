@@ -8,6 +8,7 @@ import config
 from ai.conhecimento import listar
 from ai.persona import build_system_prompt, restaurar_mencoes
 from utils.text_cleaning import clean_response, encurtar, remover_nomes
+from automod.rules import safe_for_ai
 
 log = logging.getLogger("legacianna.groq")
 
@@ -64,6 +65,8 @@ def resumo_uso() -> str:
 
 
 async def _chamar(modelo: str, mensagens: list[dict], temperatura: float):
+    if any(not safe_for_ai(item['content']) for item in mensagens):
+        raise ValueError('Conteúdo sensível bloqueado antes do envio à IA')
     limite, extra = _ajustes_do_modelo(modelo)
     return await _get_client().chat.completions.create(
         model=modelo,
@@ -101,6 +104,8 @@ async def _gerar(mensagens: list[dict], temperatura: float, nomes: list[str]) ->
 async def perguntar(mensagem: str, usuario, contexto: str = "") -> str:
     """Envia a mensagem para a Groq e devolve a resposta da Legacianna."""
     uid = usuario.id
+    if not safe_for_ai(mensagem) or not safe_for_ai(contexto):
+        return 'Não posso processar esse conteúdo. Remova dados pessoais, credenciais ou material sensível.'
     agora = time.time()
 
     # Esquece o papo se a pessoa ficou muito tempo sem falar

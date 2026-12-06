@@ -24,7 +24,8 @@ credenciais ficam no `.env`. Mantenha somente uma instância com o mesmo token.
 
 | Comando | Uso |
 | --- | --- |
-| `/painel` | Configurar proteção em massa, cargos protegidos, pessoas autorizadas e histórico |
+| `/painel` | Configurar proteção contra alterações de cargos, timeouts e exclusões de canais em massa, cargos protegidos e histórico |
+| `/automod config` | Configurar moderação de mensagens, listas, limites e modo de observação |
 | `+sincronizar` | Atualizar comandos neste servidor; exclusivo de proprietários do Security |
 
 Para configurar: escolha o canal de avisos, confira o limite e ligue a proteção.
@@ -38,6 +39,7 @@ a retirada dos cargos de poder, sem esperar pelo limite em massa.
 
 - [Como usar a proteção](docs/PROTECAO.md)
 - [Manutenção, banco e testes](docs/MANUTENCAO.md)
+- [Moderação de mensagens — Módulo 02](docs/AUTOMOD.md)
 
 ## Pastas
 
@@ -59,6 +61,10 @@ O painel atual fica em `cogs/protection_panel.py`, e a contenção automática e
 `security/mass_protection.py`. O cadastro individual fica em `cogs/protected_roles_panel.py`,
 e sua fiscalização em `security/protected_roles.py`. Cargos protegidos e permissões
 individuais já salvos aparecem no painel; revise esses registros ao atualizar.
+O mesmo limite também é usado, em contagens separadas, para timeouts em membros
+distintos e exclusões de canais. Nessas ações, o bot tenta retirar cargos sensíveis
+e reverter os timeouts confirmados, respeitando mudanças posteriores de outros
+moderadores. Canais e mensagens excluídos não são recuperados automaticamente.
 O código dos antigos painéis de governo, acessos e aprovações foi removido.
 Os registros e migrations históricos foram preservados. Botões de aprovação em
 mensagens antigas apenas informam que o fluxo foi desativado.

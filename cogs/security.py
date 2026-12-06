@@ -11,6 +11,7 @@ from discord.ext import commands, tasks
 
 from security.audit import Audit, embed
 from security.guard import RoleGuard
+from security.mass_actions import MassActionProtection
 from security.policy import SecurityError, is_security_owner
 from security.repository import Repository
 from security.service import SecurityService
@@ -74,6 +75,7 @@ class Security(commands.Cog):
         self.audit = Audit(bot)
         self.service = SecurityService(bot, self.repo, self.audit)
         self.guard = RoleGuard(self.service)
+        self.mass_actions = MassActionProtection(self.guard)
         self.ready = False
         self.workers = []
         self.panels = weakref.WeakSet()
@@ -88,6 +90,7 @@ class Security(commands.Cog):
             self.ready = False
         self.bot.add_view(self.view)
         self.workers = [asyncio.create_task(self.audit.worker()), asyncio.create_task(self.guard.worker()),
+                        *(asyncio.create_task(self.mass_actions.worker()) for _ in range(2)),
                         *(asyncio.create_task(self.guard.worker(queue)) for queue in self.guard.member_queues)]
         self.maintenance.start()
         if not self.ready:
@@ -191,6 +194,11 @@ class Security(commands.Cog):
     @maintenance.before_loop
     async def before_maintenance(self):
         await self.bot.wait_until_ready()
+
+    @commands.Cog.listener()
+    async def on_audit_log_entry_create(self, entry):
+        if self.ready:
+            self.mass_actions.enqueue(entry)
 
     @commands.Cog.listener()
     async def on_member_update(self, before, after):

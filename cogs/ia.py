@@ -8,6 +8,7 @@ import config
 from ai.groq_client import perguntar, resumo_uso
 from utils.cooldown import can_reply
 from utils.permissoes import eh_autorizado
+from automod.rules import safe_for_ai
 
 log = logging.getLogger("legacianna.ia")
 
@@ -60,6 +61,8 @@ class IA(commands.Cog):
         async for msg in message.channel.history(limit=config.CONTEXT_MESSAGES, before=message):
             if msg.author.bot:
                 continue
+            if not safe_for_ai(msg.clean_content):
+                continue
             autor = "Pessoa" if msg.author.id == message.author.id else "Outra pessoa"
             linhas.append(f"{autor}: {msg.clean_content.strip()}")
         return "\n".join(reversed(linhas))
@@ -100,8 +103,8 @@ class IA(commands.Cog):
             async with message.channel.typing():
                 contexto = await self._contexto(message)
                 resposta = await perguntar(texto, message.author, contexto)
-        except Exception:
-            log.exception("Erro ao falar com a Groq")
+        except Exception as error:
+            log.warning("Erro ao falar com a Groq: %s", type(error).__name__)
             resposta = "Ai... bateu um soninho aqui e eu me perdi. Tenta de novo daqui a pouquinho? 💤"
 
         if resposta:

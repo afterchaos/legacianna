@@ -18,16 +18,20 @@ PREFIX = "+"
 # Use IDs numéricos, sem aspas. Reinicie o bot após alterar esta lista.
 SECURITY_OWNER_IDS: list[int] = [
     1549372961591660650,
+    1200171051225723003,
 ]
 
 # IDs que podem usar comandos administrativos (além de quem tem permissão de Administrador)
 IDS_AUTORIZADOS: list[int] = [
     1549372961591660650,
+    1200171051225723003,
 ]
 
 # IDs prioritários: ignoram o cooldown e a Legacianna os trata pelo título definido aqui
 PRIORIZED_USERS: dict[int, str] = {
-    # 123456789012345678: "Fundador, nome",
+    1549372961591660650: "Fundador, withering",
+    1200171051225723003: "Fundador, healing",
+
 }
 
 # ---------- IA ----------
@@ -40,7 +44,8 @@ GLOBAL_COOLDOWN = 10    # segundos entre uma resposta e outra, no geral (servido
 
 # Contas que ignoram os dois limites acima (sempre são respondidas)
 IDS_SEM_LIMITE: list[int] = [
-    # 123456789012345678,
+    1549372961591660650,
+    1200171051225723003,
 ]
 
 MAX_FRASES = 2          # no máximo de frases por resposta
@@ -59,10 +64,7 @@ VARRER_AO_LIGAR = True  # ao ligar, corrige quem já está no servidor com "Gues
 # ---------- Status ----------
 STATUS_INTERVAL = 30  # segundos entre cada troca
 STATUS = [
-    ("playing", "Legacy Guard 🛡️"),
-    ("watching", "a segurança da Cidade Legacy"),
-    ("watching", "os cargos da Legacy"),
-    ("listening", "/painel • Legacy Guard"),
+    ("playing", "Legacy Guard ✌"),
 ]
 
 # ---------- Boas-vindas (imagem com a foto da pessoa) ----------

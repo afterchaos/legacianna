@@ -5,6 +5,12 @@ import discord
 
 PAGE_SIZE = 10
 ACTIONS = {
+    'mass_action_observed': 'Timeout ou exclusão de canal observado',
+    'mass_action_unidentified': 'Timeout ou canal excluído sem autoria identificada',
+    'mass_action_attack': 'Timeouts ou canais excluídos em massa',
+    'mass_action_contained': 'Contenção por timeouts ou canais em massa',
+    'mass_timeout_reversal': 'Reversão de timeout em massa',
+    'automod_spam_containment': 'Retirada de cargos sensíveis por spam',
     'admin_activation_blocked': 'Administrador ativado em cargo',
     'admin_activation_contained': 'Contenção por ativar Administrador',
     'protected_actor_power_removed': 'Cargo de poder retirado por violação',
