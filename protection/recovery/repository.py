@@ -18,7 +18,8 @@ class RecoveryRepository:
 
     async def verify(self):
         return bool(await self.db.fetchval("SELECT to_regclass('public.antiraid_rebuilds') IS NOT NULL "
-            "AND to_regclass('public.antiraid_rebuild_steps') IS NOT NULL"))
+            "AND to_regclass('public.antiraid_rebuild_steps') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name='security_settings' AND column_name='log_channels')"))
 
     async def schedule(self, guild_id, incident_id, template, attackers, structural=False):
         await self.db.execute('INSERT INTO antiraid_rebuilds(guild_id,incident_id,template,attackers,structural) VALUES($1,$2,$3::jsonb,$4,$5) '
@@ -121,10 +122,20 @@ class RecoveryRepository:
                     if 'roles' in values:
                         values['roles'] = [role_map[str(item)] for item in values['roles'] if str(item) in role_map]
                     await connection.execute(f'UPDATE {table} SET settings=$2::jsonb,updated_at=now() WHERE guild_id=$1', guild_id, json.dumps(values))
-                await connection.execute('UPDATE security_settings SET log_channel_id=$2,updated_at=now() WHERE guild_id=$1',
-                    guild_id, operations['log_channel_id'])
+                raw_routes = await connection.fetchval('SELECT log_channels FROM security_settings WHERE guild_id=$1 FOR UPDATE', guild_id)
+                routes = decoded(raw_routes) or {}
+                routes = {key: channel_map.get(str(number), operations['log_channel_id']) for key, number in routes.items()}
+                await connection.execute('UPDATE security_settings SET log_channel_id=$2,log_channels=$3::jsonb,updated_at=now() WHERE guild_id=$1',
+                    guild_id, operations['log_channel_id'], json.dumps(routes))
                 await connection.execute('UPDATE antiraid_quarantine SET role_id=$2 WHERE guild_id=$1 AND released_at IS NULL',
                     guild_id, operations['quarantine_role_id'])
+                memberships = await connection.fetch("SELECT id,original,applied FROM antiraid_snapshots WHERE guild_id=$1 "
+                    "AND resource='quarantine_roles' AND status IN ('pending','applied','failed','conflict')", guild_id)
+                for row in memberships:
+                    original = decoded(row['original'])
+                    original['roles'] = sorted({role_map[str(number)] for number in original['roles'] if str(number) in role_map})
+                    await connection.execute('UPDATE antiraid_snapshots SET original=$2::jsonb,applied=$3::jsonb WHERE id=$1',
+                        row['id'], json.dumps(original), json.dumps({'roles': [operations['quarantine_role_id']]}))
                 # Keep historical protections; add equivalent new IDs before their authorizations.
                 for old, new in role_map.items():
                     if int(old) == new:

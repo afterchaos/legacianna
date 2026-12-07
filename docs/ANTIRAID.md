@@ -40,15 +40,15 @@ Ser Administrador não concede acesso aos comandos. As autorizações usam os pr
 | Nível | Regra inicial |
 | --- | --- |
 | NORMAL | Ausência de sinais relevantes |
-| ALERTA | 5 entradas em 10 s, bot não autorizado ou indicador coletivo |
-| RAID | Coordenação de pelo menos 4 usuários em 15 s, ou 10 entradas em 15 s com bot não autorizado |
-| CRÍTICO | Coordenação forte: múltiplos indicadores e 20 entradas em 15 s, ou pelo menos 10 participantes coordenados |
+| ALERTA | Entradas acima do limite, bot inesperado, abuso individual de menções ou vários floods; sem lockdown |
+| RAID | Etapa de recuperação de um ataque confirmado; spam comum não entra neste nível |
+| CRÍTICO | Destruição/criação massiva auditada ou ataque coordenado forte: por padrão 10 abusadores de menções com payload/domínio compartilhado em pelo menos dois canais |
 
-Contas com menos de 7 dias são contadas como recentes. Uma onda de contas recentes, mesmo com muitas entradas, **não confirma RAID** sem comportamento adicional. Idade isolada não provoca alerta nem quarentena. Campanhas legítimas de divulgação podem gerar ALERTA e, se `verify_alert=true`, verificação temporária dos novos membros; não provocam punição permanente.
+Contas com menos de 7 dias são contadas como recentes. Ondas de entrada, bots inesperados e idade não confirmam RAID sozinhos. ALERTA não coloca novos membros automaticamente em quarentena. `verify_alert` é aceito somente por compatibilidade e foi retirado dos controles; a quarentena de entradas depende de raid confirmada e `quarantine_new`.
 
 São correlacionados hashes de mensagens normalizadas de pelo menos 16 caracteres, domínios publicados simultaneamente, spam individual de vários usuários e menções excessivas. Saudações curtas e spam de um único usuário não confirmam coordenação. A contagem exige usuários distintos. O rastreador de spam, a normalização e a extração de links são reutilizados do AutoMod. As evidências não incluem conteúdo bruto das mensagens nem usam o classificador de IA.
 
-Abuso individual de menções é tratado antes da confirmação de raid: por padrão, 3 mensagens com `@everyone`/`@here` em 10 segundos ou uma mensagem com 6 menções identificam o responsável, geram ALERTA e permitem exclusão/quarentena quando o módulo está ativo, fora de observação e com `restrict_mentions=true`. Uma única divulgação legítima não dispara essa regra. O flag `mention_everyone` fornecido pelo Discord diferencia menção global de texto literal sem notificação. Quatro usuários distintos com uma menção global cada já fornecem evidência coletiva. Bots de terceiros e webhooks também são inspecionados; webhooks não são tratados como membros para quarentena.
+Abuso individual de menções permite limpeza e contenção do responsável, sem lockdown e sem quarentena automática de humanos por spam comum. O flag `mention_everyone` distingue menção real de texto literal. Mensagens iguais, links compartilhados e vários floods não bastam para RAID. Bots atacantes podem receber quarentena individual porque não aceitam timeout; isso não trava o servidor. Webhooks não são tratados como membros.
 
 A limpeza imediata reutiliza a fila limitada do AutoMod e não aguarda os locks de banco/quarentena. O AutoMod também detecta a repetição de menções globais com seu próprio `broadcast_count`, inclusive sem um incidente AntiRaid. Apagar a mensagem não desfaz notificações já entregues pelo Discord.
 
@@ -98,9 +98,9 @@ Exemplo para a seção de contenção, substituindo IDs pelos canais reais:
 
 ## Quarentena e verificação
 
-O cargo não é a barreira de acesso: o AntiRaid grava sobrescritas **por membro** nos canais individuais de texto, fórum, voz e palco. Elas prevalecem sobre permissões concedidas por outros cargos. Categorias não são alteradas, para evitar propagação não registrada a canais sincronizados. Threads herdam as restrições do canal pai. Novos canais também recebem a restrição dos membros que continuam em quarentena.
+O AntiRaid salva os cargos removíveis do membro em uma intenção persistida e faz uma única troca de cargos: ficam o cargo de quarentena, `@everyone` e cargos gerenciados que o Discord não permite remover. As restrições de canais são configuradas no cargo de quarentena e reutilizadas para os demais membros. Sobrescritas individuais são usadas somente para permissões explícitas que poderiam furar essa barreira, compatibilidade com quarentenas antigas ou emergência sem o cargo de quarentena. Threads herdam as restrições do canal pai.
 
-Os canais comuns ficam invisíveis; envio de mensagens, criação de threads, reações, conexão e fala são negados. O canal de verificação fica visível, com histórico e uso de comandos, mas sem envio de mensagens. Cargos legítimos não são removidos. Uma conexão de voz existente é encerrada quando a API e as permissões permitem.
+Os canais comuns ficam invisíveis e o canal de verificação permanece acessível. Na liberação, cargos seguros são restaurados quando os dados e a hierarquia continuam válidos; cargos de poder não são devolvidos automaticamente. Alterações posteriores na composição de cargos exigem revisão. Uma conexão de voz existente é encerrada quando permitido.
 
 O botão exige o maior prazo entre início da quarentena e entrada atual no servidor, idade mínima de conta, ausência de revisão manual e nível abaixo de RAID. Contas recentes são encaminhadas à equipe, não consideradas culpadas por idade. Participantes com evidências coordenadas, bots e quarentenas manuais exigem aprovação manual. Há exclusão de interações simultâneas e intervalo de 10 s por usuário, com cache limitado.
 
@@ -142,7 +142,7 @@ O Módulo 01 também foi corrigido para neutralizar o cargo gerenciado **dedicad
 
 Essas medidas são reativas: não garantem impedir todas as exclusões quando o atacante já tem Administrador e dispara requisições paralelas. Eventos do Gateway, auditoria, PostgreSQL e chamadas REST têm latência e rate limits. Remover Administrador e Gerenciar canais de aplicações que não precisam deles é a barreira preventiva. Canais e mensagens que já foram excluídos não podem ser recuperados por esse código. Webhooks maliciosos podem exigir revogação manual; o módulo não atribui um webhook a um membro por suposição.
 
-Após reiniciar, confirme a linha `antiraid_runtime version=2026-12-07-security-v4 schema_ready=True` e as linhas `antiraid_guild` com o ID correto, `enabled=True` e `observe=False`. `/seguranca status` também mostra a versão carregada e a disponibilidade do banco de recuperação. Salvar arquivos não atualiza um processo já em execução. Não execute um teste de destruição para validar essa versão no servidor oficial.
+Após reiniciar, confirme a linha `antiraid_runtime version=2026-12-07-security-v5 schema_ready=True` e as linhas `antiraid_guild` com o ID correto, `enabled=True` e `observe=False`. `/seguranca status` também mostra a versão carregada e a disponibilidade do banco de recuperação. Salvar arquivos não atualiza um processo já em execução. Não execute um teste de destruição para validar essa versão no servidor oficial.
 
 ## Reconstrução automática pelo template
 
@@ -175,7 +175,7 @@ Os canais de regras e atualizações de Comunidade não podem ser excluídos enq
 
 Cada etapa tem uma intenção gravada antes da chamada Discord. Um cancelamento interrompe as próximas etapas e não desfaz exclusões já concluídas. Em reinício, exclusões e atribuições idempotentes podem ser retomadas; uma criação sem confirmação só é reconciliada com autoria, motivo e alvo exatos da auditoria. Se o resultado continuar incerto, a execução fica pausada em vez de criar duplicatas. Uma mudança estrutural externa durante o reset também pausa a rotina. Retomada, cancelamento e configuração da reconstrução exigem os proprietários do Security; status/prévia usam as autorizações administrativas existentes.
 
-A versão `2026-12-07-security-v4` executa até três ações independentes por vez nas exclusões, criações e restauração de vínculos. Filhos são excluídos antes das categorias; todas as categorias são criadas antes dos canais dependentes. Consultas de inventário são compartilhadas por etapa, respostas de criação são reutilizadas e cargos novos dispensam uma edição extra de permissões. Cada ação mantém sua intenção e confirmação individuais no PostgreSQL. Em falhas, as ações já em andamento terminam antes da pausa e da liberação da lease; cancelamento não desfaz essas ações. A biblioteca continua respeitando os limites por rota e globais do Discord, portanto não há prazo garantido nem reconstrução instantânea. A central de modos exige aplicar a migration 007; o journal de reconstrução permanece no schema 006.
+A versão `2026-12-07-security-v5` executa até três ações independentes por vez nas exclusões, criações e restauração de vínculos. Filhos são excluídos antes das categorias; todas as categorias são criadas antes dos canais dependentes. Consultas de inventário são compartilhadas por etapa, respostas de criação são reutilizadas e cargos novos dispensam uma edição extra de permissões. Cada ação mantém sua intenção e confirmação individuais no PostgreSQL. Em falhas, as ações já em andamento terminam antes da pausa e da liberação da lease; cancelamento não desfaz essas ações. A biblioteca continua respeitando os limites por rota e globais do Discord, portanto não há prazo garantido nem reconstrução instantânea. A central de modos exige aplicar a migration 007; o journal de reconstrução permanece no schema 006.
 
 Não há deploy nem execução de reset no servidor oficial durante os testes desta entrega. A restauração completa do template foi testada somente com dublês de API e banco.
 
@@ -183,7 +183,7 @@ Após 5 minutos sem novos indicadores, o nível cai uma etapa. Cada etapa requer
 
 A restauração compara **cada campo controlado** com o valor aplicado. Campos alterados pela administração são preservados e registrados como conflito. Campos alheios ao AntiRaid não são regravados. Sobrescritas criadas pelo módulo são removidas somente quando ficam vazias. Em conflito na quarentena, a equipe deve corrigir o acesso antes de repetir `/seguranca quarentena acao:liberar`.
 
-Reiniciar o bot mantém o nível, a trava manual, o incidente, as quarentenas e os snapshots. O período de estabilidade recomeça na recuperação do estado, evitando interpretar buffers vazios como fim da raid. Medidas ainda não planejadas podem ser completadas; chamadas com resultado incerto não são repetidas indiscriminadamente. Quarentenas interrompidas ficam pendentes de revisão.
+Reiniciar preserva incidentes e snapshots. Lockdowns manuais e ataques estruturais/coordenados comprovados continuam sendo recuperados. Estados automáticos antigos baseados apenas em spam são rebaixados para ALERTA e seus lockdowns são restaurados, respeitando falhas e alterações administrativas. Spam sem relação com uma raid em curso não prolonga o lockdown. Quarentenas interrompidas ficam pendentes de revisão.
 
 As tabelas são: `antiraid_settings`, `antiraid_state`, `antiraid_incidents`, `antiraid_quarantine` e `antiraid_snapshots`. Incidentes guardam início, fim, pico, observação e relatório JSON com evidências, medidas/resultados e total de quarentenas. Snapshots são o histórico técnico das configurações originais. Na nova quarentena de uma mesma pessoa, snapshots terminais anteriores são substituídos; relatórios de incidentes permanecem.
 

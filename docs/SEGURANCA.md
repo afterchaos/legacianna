@@ -1,17 +1,39 @@
 # Central de segurança
 
-A versão `2026-12-07-security-v4` reúne a configuração em `/seguranca`. Os motores continuam especializados: AutoMod cuida das mensagens de pessoas; AntiRaid contém ataques e destruição; a proteção administrativa cuida de cargos protegidos, autorizações e timeouts abusivos.
+A versão `2026-12-07-security-v6` reúne a configuração em `/seguranca`. Os motores continuam especializados: AutoMod cuida das mensagens de pessoas; AntiRaid contém ataques e destruição; a proteção administrativa cuida de cargos protegidos, autorizações e timeouts abusivos.
+
+Na versão v5, flood e spam comuns, inclusive de várias pessoas, não disparam lockdown. Rajadas individuais geram contenção local; lockdown automático exige ataque estrutural auditado ou forte coordenação de abusadores de menções em vários canais. ALERTA não coloca novos membros em quarentena. Lockdown manual permanece disponível.
+
+A quarentena troca todos os cargos comuns pelo cargo de quarentena em uma chamada de edição do membro, com backup confirmado antes da API. `@everyone` e cargos gerenciados não podem ser removidos. As restrições do cargo são compartilhadas entre membros; sobrescritas individuais ficam para exceções necessárias e compatibilidade. A liberação restaura cargos seguros, mantendo cargos de poder para revisão manual. A divisão dos logs usa a migration 008.
 
 ## Atualizar
 
-1. Aplique manualmente [007_protection_modes.sql](../migrations/007_protection_modes.sql), depois das migrations anteriores. Ela acrescenta `security_settings.observe`, com padrão `false`, preservando o comportamento administrativo salvo. Não remove tabelas, configurações ou histórico.
+1. Depois das migrations anteriores, aplique [007_protection_modes.sql](../migrations/007_protection_modes.sql), se ainda não estiver aplicada, e [008_log_channels.sql](../migrations/008_log_channels.sql). A 007 acrescenta o modo de observação; a 008 acrescenta `security_settings.log_channels`, inicialmente vazio. Canais existentes continuam sendo usados como fallback, sem apagar histórico.
 2. Reinicie pelo `main.py`. O runtime de limpeza é carregado antes dos módulos e encerrado depois deles.
 3. Como proprietário do Security, use `+sincronizar` em cada servidor. A sincronização substitui os comandos locais antigos pelo grupo `/seguranca`; serviços e imports de compatibilidade continuam disponíveis no código. Registros globais antigos, caso tenham sido publicados por outro fluxo, exigem sincronização global pelo responsável pelo deploy.
 4. Abra `/seguranca status`, depois `/seguranca configurar` para revisar canais e cargo. A atualização do código não executa setup, reset nem mudança de modo no Discord.
 
 ## Configurar e operar
 
-O assistente usa seletores para um canal privado de registros, um canal de verificação distinto, um cargo de quarentena sem permissões e canais de lockdown. O canal de registros escolhido é compartilhado pelos três módulos. As seleções só são salvas ao clicar **Validar e salvar**. Configurar os recursos não muda o modo nem autoriza reconstrução.
+O assistente usa seletores para um canal privado geral de registros, um canal de verificação distinto, um cargo de quarentena sem permissões e canais de lockdown. O canal geral é o fallback; os destinos por categoria ficam no botão **Canais de logs** do painel. As seleções só são salvas ao clicar **Validar e salvar**. Configurar os recursos não muda o modo nem autoriza reconstrução.
+
+## Canais de logs por categoria
+
+Em `/seguranca painel`, clique em **Canais de logs**. Escolha a categoria, selecione um canal privado de texto e clique em **Salvar canais de logs**. Você pode editar várias categorias antes de salvar. Somente as categorias alteradas são gravadas; outros destinos e os modos de proteção permanecem.
+
+| Categoria | Conteúdo | Exemplo de canal |
+| --- | --- | --- |
+| Mensagens e filtros | Infrações, links, palavras e observações do AutoMod | `logs-mensagens` |
+| Punições e retirada de poderes | Timeouts e resultados da contenção | `logs-punicoes` |
+| Cargos e administração | Cargos protegidos, concessões, remoções e autorizações | `logs-cargos` |
+| Alertas de raid e lockdown | Níveis de ameaça e contenção do servidor | `logs-antiraid` |
+| Quarentena e liberações | Isolamento e liberação de membros | `logs-quarentena` |
+| Reconstrução | Início, término, falhas e avisos da recuperação | `logs-recuperacao` |
+| Configuração, falhas e filas | Alterações de configuração e problemas operacionais | `logs-sistema` |
+
+Uma seleção vazia remove o destino específico e volta ao canal geral do módulo. O canal precisa estar neste servidor, privado para `@everyone`, com acesso de leitura/envio/embeds para o bot, e ser distinto da verificação. Categorias podem compartilhar um canal se desejado. Os canais específicos são excluídos do lockdown. A alteração aparece também em `/seguranca status`.
+
+Se um destino específico for apagado ou ficar público, a entrega tenta o fallback somente se ele for privado e acessível. Durante a reconstrução, destinos com correspondência são remapeados para os novos IDs; os demais passam para o novo canal privado geral. A lista de destinos é armazenada no backup de configuração. Alertas agrupados não misturam categorias diferentes.
 
 `/seguranca painel` abre as áreas Mensagens, AntiRaid, Cargos protegidos, Quarentena e Reconstrução. Os botões permitem ajustar limites numéricos, alternar opções, editar listas e escolher exceções de links. JSON permanece em **Avançado**, sem ser necessário para o fluxo comum. Listas extensas de palavras podem ser importadas com `/seguranca filtro arquivo` no formato já existente.
 

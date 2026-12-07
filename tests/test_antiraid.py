@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 
 from antiraid.repository import AntiRaidRepository
-from antiraid.rules import DEFAULTS, Detector, LEVELS, validate
+from antiraid.rules import DEFAULTS, Detector, LEVELS, validate, Evidence
 from antiraid.service import AntiRaidService, BLOCKED, restore_fields
 from automod.rules import DEFAULTS as SPAM_DEFAULTS
 from cogs.antiraid import AntiRaid, SettingsPanel, VerificationView, authorize
@@ -24,6 +24,10 @@ def entrant(number, *, young=False, bot=False):
 def message(number, user, text='Mensagem legítima diferente', guild=None, channel=None):
     return NS(id=number, author=NS(id=user), content=text,
               guild=guild or NS(id=10), channel=channel or NS(id=20), delete=AsyncMock())
+
+
+def structural_evidence():
+    return Evidence(3, 0, 0, ('channel_delete',), frozenset({2}))
 
 
 class DetectionTests(unittest.TestCase):
@@ -63,7 +67,7 @@ class DetectionTests(unittest.TestCase):
     def test_unauthorized_bot_with_join_burst(self):
         for number in range(10):
             result = self.detector.join(entrant(number, bot=number == 9), self.settings, now=number/10)
-        self.assertEqual(result.level, 2)
+        self.assertEqual(result.level, 1)
         self.assertEqual(result.suspects, {9})
 
     def test_authorized_bot_is_not_attack_indicator(self):
@@ -74,7 +78,7 @@ class DetectionTests(unittest.TestCase):
     def test_identical_cross_user_messages(self):
         for number in range(4):
             result = self.detector.message(message(number, number, 'Texto coordenado suficientemente longo para detectar'), self.settings, now=number)
-        self.assertEqual(result.level, 2)
+        self.assertEqual(result.level, 0)
         self.assertIn('text', result.signals)
         self.assertEqual(len(result.suspects), 4)
 
@@ -90,7 +94,7 @@ class DetectionTests(unittest.TestCase):
         for number in range(4):
             result = self.detector.message(message(number, number,
                 f'https://attack.example/{number} ' + '@everyone '*6), self.settings, now=number)
-        self.assertEqual(result.level, 2)
+        self.assertEqual(result.level, 1)
         self.assertIn('link', result.signals)
         self.assertIn('mentions', result.signals)
 
@@ -104,12 +108,12 @@ class DetectionTests(unittest.TestCase):
         self.assertIn('mention_abuse', result.signals)
         self.assertIsNotNone(self.detector.mention_finding)
 
-    def test_coordinated_single_everyone_per_account_confirms_raid(self):
+    def test_single_everyone_from_several_accounts_does_not_confirm_raid(self):
         for number in range(4):
             msg = message(number, number, '@everyone')
             msg.mention_everyone = True
             result = self.detector.message(msg, self.settings, now=number)
-        self.assertEqual(result.level, 2)
+        self.assertEqual(result.level, 0)
         self.assertIn('mentions', result.signals)
 
     def test_literal_everyone_and_legitimate_announcement_do_not_trigger(self):
@@ -147,15 +151,19 @@ class DetectionTests(unittest.TestCase):
             for user in range(4):
                 number += 1
                 result = self.detector.message(message(number, user, f'Mensagem {number} do usuário {user}'), self.settings, now=number/10)
-        self.assertEqual(result.level, 2)
+        self.assertEqual(result.level, 1)
         self.assertIn('spam', result.signals)
 
     def test_critical_requires_strong_evidence(self):
         for number in range(20):
             self.detector.join(entrant(number), self.settings, now=number/10)
-        for number in range(4):
-            result = self.detector.message(message(number, number,
-                'Texto malicioso coordenado https://attack.example'), self.settings, now=2+number/10)
+        for round_number in range(3):
+            for user in range(10):
+                number = round_number * 10 + user
+                msg = message(number, user, '@everyone Texto malicioso coordenado https://attack.example',
+                              channel=NS(id=20+user%2))
+                msg.mention_everyone = True
+                result = self.detector.message(msg, self.settings, now=2+number/100)
         self.assertEqual(result.level, 3)
 
     def test_deduplication_and_expiration(self):
@@ -192,7 +200,8 @@ class MemoryRepository:
         self.rows, self.quarantines, self.incidents = {}, {}, {}
         self.fail_snapshot = False
         self.attacker_logs = []
-        self.db = NS(fetchrow=AsyncMock(side_effect=lambda *args: dict(started_at=discord.utils.utcnow(), report={})),
+        self.db = NS(fetchrow=AsyncMock(side_effect=lambda *args: dict(started_at=discord.utils.utcnow(),
+                      report=self.incidents.get(args[1], {}).get('report', {}) if len(args) > 1 else {})),
                      fetch=AsyncMock(return_value=[]), fetchval=AsyncMock(return_value=0), execute=AsyncMock())
 
     @asynccontextmanager
@@ -222,6 +231,8 @@ class MemoryRepository:
 
     async def report(self, number, level, evidence=None, ended=False):
         self.incidents.setdefault(number, {})['ended'] = ended
+        if evidence:
+            self.incidents[number]['report'] = {'signals': evidence.signals}
 
     async def transition(self, guild_id, level, incident_id, manual, observed, evidence):
         if level and incident_id is None:
@@ -236,7 +247,7 @@ class MemoryRepository:
             raise OSError('database down')
         if any((r['scope'], r['resource'], r['channel_id'], r['target_id']) == (scope, resource, channel_id, target_id) for r in self.rows.values()):
             return None
-        number = len(self.rows)+1
+        number = max(self.rows, default=0)+1
         self.rows[number] = dict(id=number, guild_id=guild_id, scope=scope, resource=resource, channel_id=channel_id,
                                 target_id=target_id, original=original, applied=applied, status='pending', updated_at=discord.utils.utcnow())
         return self.rows[number]
@@ -280,7 +291,8 @@ class MemoryRepository:
         return list(self.quarantines.values())
 
     async def reset_scope(self, guild_id, scope):
-        pass
+        self.rows = {number: row for number, row in self.rows.items()
+                     if row['scope'] != scope or row['status'] not in {'restored', 'conflict'}}
 
 
 class Role:
@@ -322,6 +334,15 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             self.member.roles.remove(role)
         self.member.add_roles = AsyncMock(side_effect=add)
         self.member.remove_roles = AsyncMock(side_effect=remove)
+        async def edit_member(*, roles, **kwargs):
+            self.member.roles = [self.default, *roles]
+            self.member.top_role = max(self.member.roles, key=lambda item: item.position)
+            permissions = 0
+            for item in self.member.roles:
+                permissions |= item.permissions.value
+            self.member.guild_permissions = discord.Permissions(permissions)
+            return self.member
+        self.member.edit = AsyncMock(side_effect=edit_member)
         self.roles = {r.id: r for r in (self.default, self.role, self.bot_role, self.legitimate)}
         self.guild.get_role = lambda number: self.roles.get(number)
         self.guild.fetch_member = AsyncMock(side_effect=lambda number: self.me if number == self.me.id else self.member)
@@ -511,6 +532,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_gateway_applies_roles_and_timeout_before_channel_lockdown(self):
         self.attacker_role()
+        self.repo.config['critical_users'] = 4
         calls = []
         original_remove = self.member.remove_roles.side_effect
         original_timeout = self.member.timeout.side_effect
@@ -526,7 +548,9 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.member.timeout.side_effect = timeout
         self.service.lockdown = AsyncMock(side_effect=lockdown)
         for number in range(4):
-            msg = message(number, number+1, 'Mensagem coordenada suficientemente longa', self.guild, self.channels[20])
+            msg = message(number, number+1, '@everyone ' * 6 + 'Payload de ataque coordenado',
+                          self.guild, self.channels[20+number%2])
+            msg.mention_everyone = True
             await self.service.event(msg, 'message', observed=number)
         self.assertEqual(calls[:3], ['roles', 'timeout', 'lockdown'])
         self.assertEqual(self.repo.quarantines[self.member.id]['status'], 'active')
@@ -563,26 +587,28 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.rows[1]['status'], 'failed')
         self.audit.notify.assert_called()
 
-    async def test_quarantine_preserves_roles_and_blocks_member_not_just_role(self):
+    async def test_quarantine_swaps_removable_roles_and_uses_shared_role_overwrites(self):
         await self.service.quarantine(self.member, self.repo.config, self.repo.current, review=False, reason='test')
-        self.assertIn(self.legitimate, self.member.roles)
+        self.assertNotIn(self.legitimate, self.member.roles)
         self.assertIn(self.role, self.member.roles)
         self.assertEqual(self.repo.quarantines[2]['status'], 'active')
         for number, channel in self.channels.items():
-            ow = channel.overwrites_for(self.member)
+            self.assertNotIn(self.member, channel.overwrites)
+            ow = channel.overwrites_for(self.role)
             self.assertEqual(ow.view_channel, number == 21)
             self.assertFalse(ow.send_messages)
             self.assertFalse(ow.connect)
         await self.service.release(self.guild, 2, self.repo.config)
         self.assertIn(self.legitimate, self.member.roles)
         self.assertNotIn(self.role, self.member.roles)
-        self.assertTrue(all(not channel.overwrites for channel in self.channels.values()))
+        self.member.edit.assert_awaited()
+        self.assertTrue(all(self.role in channel.overwrites for channel in self.channels.values()))
 
     async def test_confirmed_attacker_is_isolated_even_after_control_channels_deleted(self):
         self.channels.pop(22)
         await self.service.quarantine(self.member, self.repo.config, self.repo.current, review=True,
             reason='confirmed', effective_permissions=discord.Permissions.none())
-        self.assertFalse(self.channels[20].overwrites_for(self.member).send_messages)
+        self.assertFalse(self.channels[20].overwrites_for(self.role).send_messages)
         self.assertEqual(self.repo.quarantines[2]['status'], 'partial')
 
     async def test_confirmed_attacker_is_isolated_even_after_quarantine_role_deleted(self):
@@ -598,12 +624,14 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.repo.config['enabled'] = False
         await self.service.event(self.member, 'join')
         self.assertIn(self.role, self.member.roles)
-        self.assertFalse(self.channels[20].overwrites_for(self.member).send_messages)
+        self.assertFalse(self.channels[20].overwrites_for(self.role).send_messages)
         await self.service.release(self.guild, 2, self.repo.config)
         self.assertNotIn(self.role, self.member.roles)
 
     async def test_admin_is_reported_uncontainable_not_immune(self):
         self.member.guild_permissions.administrator = True
+        self.legitimate.managed = True
+        self.legitimate.permissions.administrator = True
         await self.service.quarantine(self.member, self.repo.config, self.repo.current, review=True, reason='test')
         self.assertEqual(self.repo.quarantines[2]['status'], 'uncontainable')
         self.audit.notify.assert_called()
@@ -642,14 +670,14 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_quarantine_conflict_needs_manual_correction(self):
         await self.service.quarantine(self.member, self.repo.config, self.repo.current, review=True, reason='test')
-        self.channels[20].overwrites[self.member].view_channel = True
+        self.member.roles.append(self.legitimate)
         for _ in range(2):
             with self.assertRaises(SecurityError):
                 await self.service.release(self.guild, 2, self.repo.config)
         self.assertEqual(self.repo.quarantines[2]['status'], 'review')
 
     async def test_automatic_lockdown_and_gradual_recovery(self):
-        state = await self.service.transition(self.guild, self.repo.config, self.repo.current, 3)
+        state = await self.service.transition(self.guild, self.repo.config, self.repo.current, 3, structural_evidence())
         self.assertTrue(self.invites)
         self.assertEqual(self.channels[20].slowmode_delay, 15)
         self.assertFalse(self.channels[20].overwrites_for(self.default).send_messages)
@@ -661,7 +689,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channels[20].slowmode_delay, 2)
         self.assertTrue(self.repo.incidents[state['incident_id']]['ended'])
 
-    async def test_gateway_events_automatically_confirm_attack(self):
+    async def test_join_wave_and_shared_links_do_not_confirm_attack(self):
         self.repo.config['verify_alert'] = False
         for number in range(10):
             member = entrant(number+100)
@@ -672,16 +700,16 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         for number in range(4):
             msg = message(number+1, number+1, 'Mensagem coordenada longa https://attack.example', self.guild, self.channels[20])
             await self.service.event(msg, 'message', observed=2+number/10)
-        self.assertEqual(self.repo.current['level'], 2)
-        self.assertTrue(self.invites)
-        self.assertEqual(self.repo.quarantines[2]['status'], 'active')
+        self.assertEqual(self.repo.current['level'], 1)
+        self.assertFalse(self.invites)
+        self.assertFalse(self.repo.quarantines)
 
     async def test_real_events_in_observation_only_record(self):
         self.repo.config['observe'] = True
         for number in range(4):
             await self.service.event(message(number, number, 'Mensagem coordenada longa https://attack.example',
                                             self.guild, self.channels[20]), 'message', observed=number/10)
-        self.assertEqual(self.repo.current['level'], 2)
+        self.assertEqual(self.repo.current['level'], 0)
         self.assertFalse(self.repo.rows)
         self.assertFalse(self.repo.quarantines)
         self.guild.edit.assert_not_awaited()
@@ -697,7 +725,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_role_allow_is_also_restricted_then_restored(self):
         self.channels[20].overwrites[self.legitimate] = discord.PermissionOverwrite(send_messages=True, attach_files=True)
-        state = await self.service.transition(self.guild, self.repo.config, self.repo.current, 2)
+        state = await self.service.transition(self.guild, self.repo.config, self.repo.current, 2, structural_evidence())
         self.assertFalse(self.channels[20].overwrites_for(self.legitimate).send_messages)
         await self.service.transition(self.guild, self.repo.config, state, 0)
         ow = self.channels[20].overwrites_for(self.legitimate)
@@ -706,7 +734,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_observation_does_not_apply_lockdown(self):
         self.repo.config['observe'] = True
-        await self.service.transition(self.guild, self.repo.config, self.repo.current, 3)
+        await self.service.transition(self.guild, self.repo.config, self.repo.current, 3, structural_evidence())
         self.assertEqual(self.repo.current['level'], 3)
         self.assertFalse(self.repo.rows)
         self.guild.edit.assert_not_awaited()
@@ -727,7 +755,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.current['level'], 1)
         messages[0].delete.assert_not_awaited()
         messages[-1].delete.assert_awaited_once()
-        self.assertEqual(self.repo.quarantines[2]['status'], 'active')
+        self.assertNotIn(2, self.repo.quarantines)
         self.assertFalse(self.invites)
 
     async def test_fast_mention_cleanup_does_not_wait_for_quarantine_lock(self):
@@ -787,7 +815,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_lockdown_blocks_broadcast_permission_and_restores_it(self):
         self.channels[20].overwrites[self.legitimate] = discord.PermissionOverwrite(mention_everyone=True)
-        state = await self.service.transition(self.guild, self.repo.config, self.repo.current, 2)
+        state = await self.service.transition(self.guild, self.repo.config, self.repo.current, 2, structural_evidence())
         self.assertFalse(self.channels[20].overwrites_for(self.legitimate).mention_everyone)
         await self.service.transition(self.guild, self.repo.config, state, 0)
         self.assertTrue(self.channels[20].overwrites_for(self.legitimate).mention_everyone)
@@ -799,7 +827,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.current['level'], 3)
 
     async def test_restart_restores_pending_snapshot_without_reapplying(self):
-        await self.service.transition(self.guild, self.repo.config, self.repo.current, 2)
+        await self.service.transition(self.guild, self.repo.config, self.repo.current, 2, structural_evidence())
         self.repo.rows[2]['status'] = 'pending'
         service = AntiRaidService(self.bot, self.repo)
         edits = self.channels[20].edit.await_count
@@ -811,7 +839,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.invites)
 
     async def test_restore_failure_keeps_lockdown_recoverable(self):
-        state = await self.service.transition(self.guild, self.repo.config, self.repo.current, 2)
+        state = await self.service.transition(self.guild, self.repo.config, self.repo.current, 2, structural_evidence())
         self.channels[20].edit.side_effect = OSError('temporary failure')
         result = await self.service.transition(self.guild, self.repo.config, state, 0)
         self.assertEqual(result['level'], 2)

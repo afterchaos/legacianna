@@ -189,6 +189,31 @@ class FloodPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.member.timeout.assert_awaited_once()
         self.assertEqual(len(self.repo.records), 1)
 
+    async def test_native_stickers_below_flood_limit_never_remove_roles_or_timeout(self):
+        messages = []
+        for number in range(4):
+            message = self.message('')
+            message.stickers = [NS(format=discord.StickerFormatType.gif,
+                url=f'https://cdn.discordapp.com/stickers/{number}.gif')]
+            messages.append(message)
+            self.cog.enqueue(message)
+        await self.drain()
+        self.assertFalse(self.repo.records)
+        self.cog.service.contain_spammer.assert_not_awaited()
+        self.member.timeout.assert_not_awaited()
+        self.assertTrue(all(message.id in self.channels[3].messages for message in messages))
+
+    async def test_native_sticker_flood_still_triggers_message_flood_protection(self):
+        for number in range(self.repo.config['flood_count']):
+            message = self.message('')
+            message.stickers = [NS(format=discord.StickerFormatType.apng)]
+            self.cog.enqueue(message)
+        await self.drain()
+        self.cog.service.contain_spammer.assert_awaited_once()
+        finding = next(iter(self.repo.records.values()))
+        self.assertEqual((finding.category, finding.reason), ('spam', 'Flood de mensagens'))
+        self.assertFalse(self.channels[3].messages)
+
     async def test_failed_containment_and_timeout_still_release_cleanup(self):
         self.cog.service.contain_spammer.side_effect = OSError('unavailable')
         self.member.timeout.side_effect = discord.Forbidden(NS(status=403, reason='Forbidden'), 'hierarchy')

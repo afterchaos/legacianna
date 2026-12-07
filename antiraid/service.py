@@ -8,10 +8,11 @@ from time import monotonic
 import discord
 
 from antiraid.containment import AttackerContainment
-from antiraid.rules import Detector, LEVELS
+from antiraid.rules import Detector, LEVELS, server_attack
 from automod.rules import DEFAULTS as SPAM_DEFAULTS, MentionTracker, SpamTracker, link_targets
 from automod.media import rich_message_text
 from security.policy import SecurityError
+from antiraid.repository import decoded
 from protection.common.runtime import cleaner_for, accepts_automod
 
 log = logging.getLogger('legacianna.antiraid')
@@ -63,12 +64,13 @@ class AntiRaidService(QuarantineService):
             future.add_done_callback(completed)
 
     async def notify(self, guild, settings, title, description, *, fields=None):
+        from protection.common.log_channels import category_for
         security = self.bot.get_cog('Security')
         if security:
             grouped = 'quarentena' in title.lower() or 'revisão necessária' in title.lower()
             security.audit.notify(guild.id, settings['log_channel_id'], title, description,
                 critical=True, fields=fields or [('Detalhes', description, False)],
-                group_key='antiraid:' + title if grouped else None)
+                group_key='antiraid:' + title if grouped else None, category=category_for(title + ' ' + description))
         else:
             log.error('antiraid_notification_unavailable guild=%s', guild.id)
 
@@ -97,6 +99,8 @@ class AntiRaidService(QuarantineService):
 
     async def lockdown(self, guild, settings, state):
         scope = f'incident:{state["incident_id"]}'
+        from protection.common.log_channels import routes_for
+        log_channels = set((await routes_for(self.bot, guild.id)).values())
         if settings['pause_invites']:
             try:
                 await self.change(guild, settings, scope, 'invites', 0, 0, {'value': True})
@@ -107,7 +111,7 @@ class AntiRaidService(QuarantineService):
                 channel = await guild.fetch_channel(channel_id)
                 if isinstance(channel, discord.CategoryChannel):
                     raise SecurityError('Configure os canais individuais, não categorias.')
-                if channel_id in {settings['verification_channel_id'], settings['log_channel_id']}:
+                if channel_id in {settings['verification_channel_id'], settings['log_channel_id']} | log_channels:
                     continue
                 if settings['slowmode'] and hasattr(channel, 'slowmode_delay'):
                     await self.change(guild, settings, scope, 'slowmode', channel_id, 0,
@@ -165,6 +169,8 @@ class AntiRaidService(QuarantineService):
 
 
     async def transition(self, guild, settings, state, level, evidence=None, *, manual=False, apply_lockdown=True):
+        if level > state['level'] and level >= 2 and not manual and not server_attack(evidence):
+            level = max(state['level'], 1)
         number = state['incident_id']
         old_level = state['level']
         if old_level >= 2 and level < 2 and number:
@@ -174,7 +180,7 @@ class AntiRaidService(QuarantineService):
         number = await self.repo.transition(guild.id, level, number, manual, settings['observe'], evidence)
         state = dict(level=level, incident_id=number if level else None, manual=manual, last_activity=discord.utils.utcnow())
         self.states[guild.id] = state
-        if apply_lockdown and level >= 2 and old_level < 2 and not settings['observe']:
+        if apply_lockdown and level >= 2 and old_level < 2 and not settings['observe'] and (manual or server_attack(evidence)):
             await self.lockdown(guild, settings, state)
         report = await self.repo.db.fetchrow('SELECT started_at,report FROM antiraid_incidents WHERE id=$1', number) if number else None
         measures = await self.repo.db.fetch("SELECT resource,status,count(*) AS count FROM antiraid_snapshots WHERE guild_id=$1 "
@@ -220,20 +226,21 @@ class AntiRaidService(QuarantineService):
             mention_action = kind != 'join' and detector.mention_finding is not None and settings['restrict_mentions'] and not settings['observe']
             if mention_action:
                 await self.delete_message(item, settings)
-            need_quarantine = kind == 'join' and not settings['observe'] and (
-                (max(state['level'], evidence.level) >= 2 and settings['quarantine_new']) or
-                (max(state['level'], evidence.level) >= 1 and settings['verify_alert']))
-            if evidence.level > state['level'] or need_quarantine or mention_action or evidence.level and monotonic() - self.last_touch.get(guild.id, 0) >= 10:
+            need_quarantine = (kind == 'join' and not settings['observe'] and settings['quarantine_new']
+                               and max(state['level'], evidence.level) >= 2)
+            keepalive = (evidence.level and (state['level'] < 2 or server_attack(evidence))
+                         and monotonic() - self.last_touch.get(guild.id, 0) >= 10)
+            if evidence.level > state['level'] or need_quarantine or mention_action or keepalive:
                 async with self.repo.guard(guild.id):
                     state = await self.repo.state(guild.id)
                     entered_raid = state['level'] < 2 and evidence.level >= 2
                     if evidence.level > state['level']:
                         state = await self.transition(guild, settings, state, evidence.level, evidence, apply_lockdown=False)
-                    if evidence.level:
+                    if evidence.level and (state['level'] < 2 or server_attack(evidence)):
                         await self.repo.touch(guild.id)
                         self.last_touch[guild.id] = monotonic()
                     if not settings['observe']:
-                        suspects = set(evidence.suspects) if state['level'] >= 2 else set()
+                        suspects = set(evidence.suspects) if server_attack(evidence) else set()
                         if mention_action and not getattr(item, 'webhook_id', None):
                             suspects.add(item.author.id)
                         contained = []
@@ -253,13 +260,16 @@ class AntiRaidService(QuarantineService):
                                 result = await self.containment.apply(member, settings, state)
                                 if result:
                                     contained.append(result)
+                                elif server_attack(evidence):
+                                    contained.append((member, None))
                         if self.recovery:
                             await self.recovery.schedule(guild, state, evidence)
-                        if entered_raid:
+                        if entered_raid and server_attack(evidence):
                             await self.lockdown(guild, settings, state)
-                        for member, permissions in contained:
-                            await self.quarantine(member, settings, state, review=True,
-                                reason='Atacante identificado por indicadores comportamentais', effective_permissions=permissions)
+                        if server_attack(evidence):
+                            for member, permissions in contained:
+                                await self.quarantine(member, settings, state, review=True,
+                                    reason='Atacante identificado por indicadores comportamentais', effective_permissions=permissions)
                         if mention_action and getattr(item, 'webhook_id', None):
                             await self.notify(guild, settings, 'AntiRaid • abuso de menções',
                                 f'Mensagem de webhook `{item.webhook_id}` bloqueada; revise a integração responsável.')
@@ -277,17 +287,27 @@ class AntiRaidService(QuarantineService):
                 if not settings['enabled']:
                     return
                 state = await self.repo.state(guild.id)
-                if state['level'] < 3:
-                    state = await self.transition(guild, settings, state, 3, event.evidence)
-                await self.repo.touch(guild.id)
+                if state['level'] < event.evidence.level:
+                    state = await self.transition(guild, settings, state, event.evidence.level, event.evidence,
+                                                  apply_lockdown=server_attack(event.evidence))
+                if state['level'] < 2 or server_attack(event.evidence):
+                    await self.repo.touch(guild.id)
                 if state['incident_id']:
                     await self.repo.attach_emergency(guild.id, event.actor_id, event.token, state['incident_id'])
                 if self.recovery:
                     await self.recovery.schedule(guild, state, event.evidence)
-                if event.result and not settings['observe']:
+                if event.result and not settings['observe'] and (server_attack(event.evidence) or event.result[0].bot):
                     member, permissions = event.result
                     await self.quarantine(member, settings, state, review=True,
                         reason='Ataque estrutural ou spam intenso confirmado', effective_permissions=permissions)
+                elif server_attack(event.evidence) and not settings['observe']:
+                    try:
+                        member = await guild.fetch_member(event.actor_id)
+                    except discord.NotFound:
+                        pass
+                    else:
+                        await self.quarantine(member, settings, state, review=True,
+                            reason='Ataque estrutural confirmado pela auditoria')
 
     async def delete_message(self, message, settings):
         try:
@@ -339,12 +359,19 @@ class AntiRaidService(QuarantineService):
                 settings = await self.repo.settings(guild.id)
                 if settings['enabled']:
                     self.configs[guild.id] = settings
+                restore_lockdown = state['manual']
+                if state['level'] >= 2 and not state['manual']:
+                    report = await self.repo.db.fetchrow('SELECT report FROM antiraid_incidents WHERE id=$1', state['incident_id'])
+                    signals = set((decoded(report['report']) or {}).get('signals', ())) if report else set()
+                    restore_lockdown = bool(signals & {'channel_delete', 'channel_create', 'coordinated_attack'})
+                    if not restore_lockdown:
+                        state = await self.transition(guild, settings, state, 1)
                 if state['level']:
                     await self.repo.touch(guild.id)
                     self.states[guild.id], self.configs[guild.id] = state, settings
                     await self.notify(guild, settings, 'AntiRaid • estado recuperado',
                         f'Incidente #{state["incident_id"]} • {LEVELS[state["level"]]}. Registros pendentes serão reconciliados sem repetir ações incertas.')
-                    if state['level'] >= 2 and settings['enabled'] and not settings['observe']:
+                    if state['level'] >= 2 and restore_lockdown and settings['enabled'] and not settings['observe']:
                         await self.lockdown(guild, settings, state)
                         pending = await self.repo.snapshots(guild.id, f'incident:{state["incident_id"]}')
                         if any(row['status'] in {'pending', 'failed'} for row in pending):

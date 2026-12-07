@@ -7,6 +7,7 @@ from automod.rules import validate_settings
 from automod.service import private_log_channel
 from antiraid.rules import validate
 from security.policy import SecurityError, owner
+from protection.common.log_channels import validate_routes, remember_routes
 
 AREAS = ('mensagens', 'antiraid', 'cargos')
 
@@ -32,7 +33,7 @@ class ProtectionConfiguration:
     def require_ready(self):
         cogs = self.components()
         if any(cog is None or not cog.ready for cog in cogs.values()):
-            raise SecurityError('Proteção indisponível. Confira o banco e as migrations 001 a 007 e reinicie o bot.')
+            raise SecurityError('Proteção indisponível. Confira o banco e as migrations 001 a 008 e reinicie o bot.')
         return cogs
 
     async def read(self, guild_id):
@@ -83,12 +84,18 @@ class ProtectionConfiguration:
                 validate_settings(values)
             elif area == 'antiraid':
                 validate(merged)
-            elif set(values) - {'enabled', 'observe', 'log_channel_id', 'mass_threshold', 'block_admin_activation'}:
+            elif set(values) - {'enabled', 'observe', 'log_channel_id', 'log_channels', 'mass_threshold', 'block_admin_activation'}:
                 raise SecurityError('Configuração de cargos inválida.')
             elif ('mass_threshold' in values and (type(values['mass_threshold']) is not int or not 2 <= values['mass_threshold'] <= 100)):
                 raise SecurityError('O limite de cargos deve ficar entre 2 e 100.')
             if area == 'cargos' and any(type(values[key]) is not bool for key in ('enabled', 'observe', 'block_admin_activation') if key in values):
                 raise SecurityError('Use uma opção de modo válida.')
+            if area == 'cargos' and 'log_channels' in values:
+                routes = validate_routes(values['log_channels'])
+                verification = changes.get('antiraid', {}).get('verification_channel_id', current['antiraid']['verification_channel_id'])
+                for channel_id in routes.values():
+                    if channel_id == verification or not private_log_channel(guild, guild.get_channel(channel_id)):
+                        raise SecurityError('Escolha canais de logs privados, acessíveis ao bot e distintos da verificação.')
             if merged['enabled']:
                 issues = self.issues(guild, area, merged)
                 if issues:
@@ -102,7 +109,9 @@ class ProtectionConfiguration:
                 if area == 'cargos':
                     await connection.execute('INSERT INTO security_settings(guild_id) VALUES($1) ON CONFLICT DO NOTHING', guild.id)
                     for key, value in values.items():
-                        await connection.execute(f'UPDATE security_settings SET {key}=$2,updated_at=now() WHERE guild_id=$1', guild.id, value)
+                        cast = '::jsonb' if key == 'log_channels' else ''
+                        await connection.execute(f'UPDATE security_settings SET {key}=$2{cast},updated_at=now() WHERE guild_id=$1',
+                            guild.id, json.dumps(value) if key == 'log_channels' else value)
                 else:
                     table = {'mensagens': 'automod_settings', 'antiraid': 'antiraid_settings'}[area]
                     await connection.execute(f'INSERT INTO {table}(guild_id,settings) VALUES($1,$2::jsonb) '
@@ -115,14 +124,31 @@ class ProtectionConfiguration:
             cogs[area].repo.cache.pop(guild.id, None)
         cogs['antiraid'].service.configs[guild.id] = {**current['antiraid'], **changes.get('antiraid', {})}
         self.bot.security_log_channels[guild.id] = changes.get('cargos', {}).get('log_channel_id', current['cargos']['log_channel_id'])
+        remember_routes(self.bot, guild.id, changes.get('cargos', {}).get('log_channels', current['cargos'].get('log_channels', {})))
+        audit = getattr(cogs['cargos'], 'audit', None)
+        if audit is not None:
+            audit.notify(guild.id, self.bot.security_log_channels[guild.id], 'Configuração da central de segurança',
+                f'Configuração atualizada por `{actor.id}`.', category='sistema',
+                fields=[('Áreas alteradas', ', '.join(changes), False)])
 
-    async def update(self, guild, actor, changes, *, mode_change=False):
+    async def update(self, guild, actor, changes, *, mode_change=False, log_patch=None):
         owner(guild, actor.id)
         cogs = self.require_ready()
         anti = cogs['antiraid']
         async with anti.service.locks[guild.id % 64]:
             async with anti.repo.guard(guild.id):
                 current = await self.read(guild.id)
+                if log_patch is not None:
+                    from protection.common.log_channels import CATEGORIES
+                    if changes or not isinstance(log_patch, dict) or set(log_patch) - set(CATEGORIES):
+                        raise SecurityError('Categorias de registros inválidas.')
+                    routes = dict(current['cargos'].get('log_channels', {}))
+                    for category, channel_id in log_patch.items():
+                        if channel_id is None:
+                            routes.pop(category, None)
+                        else:
+                            routes[category] = channel_id
+                    changes = {'cargos': {'log_channels': routes}}
                 await self._validate(guild, current, changes)
                 anti_values = changes.get('antiraid', {})
                 if mode_change and anti_values and (not anti_values['enabled'] or anti_values['observe']):
@@ -142,6 +168,8 @@ class ProtectionConfiguration:
 
     async def setup(self, guild, actor, *, logs, verification, quarantine, lockdown):
         current = await self.read(guild.id)
+        if verification in current['cargos'].get('log_channels', {}).values():
+            raise SecurityError('O canal de verificação não pode ser um canal de logs por categoria.')
         anti = {**current['antiraid'], 'log_channel_id': logs, 'verification_channel_id': verification,
                 'quarantine_role_id': quarantine, 'lockdown_channels': lockdown}
         if not private_log_channel(guild, guild.get_channel(logs)):

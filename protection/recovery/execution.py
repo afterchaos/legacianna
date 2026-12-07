@@ -219,6 +219,8 @@ class RecoveryExecution:
         operations['lockdown_channels'] = [channel_ids[str(c['id'])] for c in source['channels'] if c['type'] in {0, 15}
                                           and channel_ids[str(c['id'])] not in {operations['log_channel_id'], operations['verification_channel_id']}]
         await self.repo.remap_settings(guild.id, old_roles, old_channels, operations)
+        from protection.common.log_channels import cache_for
+        cache_for(self.cog.bot).pop(guild.id, None)
         await self.repo.save(job['id'], progress=dict(role_ids=role_ids, channel_ids=channel_ids, operations=operations,
                                                     removed_channels=len(backup['channels'])), status='completed')
         self.cog.service.configs[guild.id] = await self.cog.repo.settings(guild.id)

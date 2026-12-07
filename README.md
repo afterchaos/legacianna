@@ -31,7 +31,7 @@ credenciais ficam no `.env`. Mantenha somente uma instância com o mesmo token.
 | `/seguranca recuperacao` | Prévia, autorização separada, progresso, retomada e cancelamento do reset |
 | `+sincronizar` | Atualizar comandos neste servidor; exclusivo de proprietários do Security |
 
-Atualização: aplique [007_protection_modes.sql](migrations/007_protection_modes.sql), reinicie e use `+sincronizar`. Consulte o [guia da central de segurança](docs/SEGURANCA.md) para todos os comandos, permissões e responsabilidades.
+Atualização: aplique [007_protection_modes.sql](migrations/007_protection_modes.sql) e [008_log_channels.sql](migrations/008_log_channels.sql), reinicie e use `+sincronizar`. Em `/seguranca painel` → **Canais de logs**, escolha destinos privados para mensagens, punições, cargos, AntiRaid, quarentena, recuperação e sistema. Consulte o [guia da central de segurança](docs/SEGURANCA.md) para os detalhes.
 
 Para configurar: escolha canais e cargo no assistente, confira os limites e selecione o modo.
 O padrão é 5 cargos alterados em 15 segundos por responsável, somando dar e tirar.

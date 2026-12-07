@@ -150,7 +150,7 @@ class UrgentTests(unittest.IsolatedAsyncioTestCase):
             msg = self.message(number, content='')
             msg.author = NS(id=number+2)
             evidence = detector.message(msg, f.repo.config, now=number)
-        self.assertEqual(evidence.level, 2)
+        self.assertEqual(evidence.level, 0)
         self.assertIn('link', evidence.signals)
         self.assertIn('attack.example', rich_message_text(msg))
 

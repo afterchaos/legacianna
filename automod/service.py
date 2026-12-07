@@ -20,6 +20,7 @@ from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, Securi
 from protection.common.actions import power_change, apply_power_change, apply_timeout, exempt
 from protection.common.coordination import coordinator
 from protection.common.runtime import accepts_automod
+from protection.common.log_channels import private_log_channel, destination
 
 log = logging.getLogger('legacianna.automod')
 ACTIONS = {'pending': 'Pendente de revisão', 'observed': 'Somente registro', 'warning': 'Advertência enviada',
@@ -47,14 +48,6 @@ def message_preview(text, finding):
     if len(visible) > 900:
         visible = visible[:900] + '\n[… conteúdo truncado]'
     return f'```\n{visible}\n```'
-
-
-def private_log_channel(guild, channel):
-    if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:
-        return False
-    permissions = channel.permissions_for(guild.me)
-    return (not channel.permissions_for(guild.default_role).view_channel and
-            permissions.view_channel and permissions.send_messages and permissions.embed_links)
 
 
 class AutomodService:
@@ -89,7 +82,7 @@ class AutomodService:
         if settings.get('_antiraid_block_links') and targets:
             return Finding('links', 'light', 'Links temporariamente bloqueados pelo AntiRaid')
         if not link_exception and (any(not allowed_link(host, path, settings) for host, path in targets) or (media_count and not media_targets)):
-            return Finding('links', 'light', 'GIF ou figurinha animada não autorizado' if media_count else 'Link não autorizado')
+            return Finding('links', 'light', 'GIF não autorizado' if media_count else 'Link não autorizado')
         if settings['ai_enabled']:
             return await self.classifier.classify(text)
         return None
@@ -303,7 +296,11 @@ class AutomodService:
         return result
 
     async def send_log(self, message, settings, finding, number, action, deleted, *, containment=None):
-        channel = message.guild.get_channel(settings['log_channel_id']) if settings['log_channel_id'] else None
+        category = 'punicoes' if action.startswith('timeout') or containment and containment.get('removed') else 'mensagens'
+        channel_id, _ = await destination(self.bot, message.guild.id, category, settings['log_channel_id'])
+        channel = message.guild.get_channel(channel_id) if channel_id else None
+        if not private_log_channel(message.guild, channel) and channel_id != settings['log_channel_id']:
+            channel = message.guild.get_channel(settings['log_channel_id']) if settings['log_channel_id'] else None
         if not private_log_channel(message.guild, channel):
             log.warning('automod_log_unavailable guild=%s incident=%s', message.guild.id, number)
             return

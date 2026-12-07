@@ -492,6 +492,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.engine.schedule(self.guild, self.state, Evidence(3, 0, 0, ('rapid_message_burst',), frozenset({2})))
         self.assertIsNone(self.engine.repo.job)
 
+    async def test_spam_never_resets_even_with_non_structural_recovery_option(self):
+        self.config['recovery_require_structure'] = False
+        self.engine.repo.job = None
+        await self.engine.schedule(self.guild, self.state, Evidence(3, 0, 0, ('rapid_message_burst',), frozenset({2})))
+        self.assertIsNone(self.engine.repo.job)
+
     async def test_real_pinned_template_can_rebuild_all_supported_types(self):
         self.engine.template = load_template()
         self.engine.repo.job['template'] = copy.deepcopy(self.engine.template)

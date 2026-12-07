@@ -1,4 +1,4 @@
-"""Identify animated media from Discord metadata without fetching its contents."""
+"""Identify GIF uploads and embeds; native Discord stickers are not links."""
 from urllib.parse import urlsplit
 
 from automod.rules import link_targets
@@ -12,7 +12,7 @@ def gif_url(value):
 
 
 def animated_media(message):
-    """Return additional animated units and their origins, avoiding URL/embed duplicates."""
+    """Return GIF units and origins without counting native stickers or duplicate embeds."""
     count = 0
     targets = []
     text_targets = set(link_targets(getattr(message, 'content', '')))
@@ -29,11 +29,6 @@ def animated_media(message):
             if not sources or not any(target in text_targets for target in sources):
                 count += 1
             targets.extend(sources)
-    for sticker in getattr(message, 'stickers', ()):
-        format_type = getattr(sticker, 'format', None)
-        if getattr(format_type, 'value', format_type) in {2, 3, 4}:
-            count += 1
-            targets.extend(link_targets(str(getattr(sticker, 'url', '') or '')))
     return count, targets
 
 

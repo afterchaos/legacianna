@@ -47,7 +47,7 @@ o código existente já os habilita. Preserve as permissões do Módulo 01.
 Administradores, proprietário do servidor e `SECURITY_OWNER_IDS` podem usar
 comandos e controles do AutoMod. Cada interação verifica a autorização novamente.
 Painéis são privados e expiram em cinco minutos. As exceções abaixo liberam
-links e GIFs/figurinhas animadas individuais; não concedem acesso administrativo
+links e GIFs individuais; não concedem acesso administrativo
 nem isenção de conteúdo/spam.
 
 ## Comandos
@@ -137,10 +137,11 @@ Os limites disparam ao atingir a quantidade configurada. Emojis Unicode e
 emojis personalizados são contados por componentes; sequências compostas
 podem valer mais de um. Contadores de flood, repetição e links/GIFs reiniciam com o processo.
 
-GIFs do seletor do Discord (Tenor/Giphy), anexos GIF, embeds animados (`gifv`) e
-figurinhas APNG/Lottie/GIF são identificados por metadados, sem baixar o conteúdo.
+GIFs do seletor do Discord (Tenor/Giphy), anexos GIF e embeds animados (`gifv`)
+são identificados por metadados, sem baixar o conteúdo.
 Sem uma exceção ou domínio de origem autorizado, são bloqueados como links.
-Imagens e figurinhas estáticas não são bloqueadas por essa regra. GIF sem origem
+Stickers nativos do Discord, estáticos ou animados (PNG/APNG/Lottie/GIF), não são links e não entram no contador de links/GIFs. Mensagens com stickers continuam sujeitas ao limite normal de flood e à análise de texto e links escritos pelo usuário.
+Imagens comuns também não são bloqueadas por essa regra. GIF sem origem
 identificável exige exceção por canal, cargo ou usuário.
 
 O limite `link_count` soma mídias e links diferentes enviados pelo mesmo membro
@@ -360,7 +361,7 @@ falhas temporárias, fallback individual e limites de memória.
 - `cogs/automod.py`: comandos, painéis e captura de mensagens/edições.
 - `automod/cleanup.py`: limpeza em lote, deduplicação e retentativas.
 - `automod/matching.py`: vocabulários em cache para normalização e tolerância limitada a erros de digitação.
-- `automod/media.py`: identificação de GIFs e figurinhas animadas por metadados.
+- `automod/media.py`: identificação de GIFs por metadados, sem tratar stickers nativos como links.
 - `security/presentation.py`: identificação da contenção por spam no histórico de segurança.
 - `main.py`: carregamento do módulo e funcionamento sem chave da IA.
 - `ai/groq_client.py`, `ai/persona.py`, `cogs/ia.py`: proteção de conteúdo sensível

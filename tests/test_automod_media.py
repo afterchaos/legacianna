@@ -41,13 +41,29 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         finding = await self.service.analyze(self.message(embeds=[embed]), self.settings)
         self.assertEqual(finding.category, 'links')
 
-    async def test_animated_stickers_are_blocked_and_static_stickers_are_allowed(self):
-        for format_type in (discord.StickerFormatType.apng, discord.StickerFormatType.lottie, discord.StickerFormatType.gif):
+    async def test_all_native_sticker_formats_are_allowed_without_link_exceptions(self):
+        for format_type in (discord.StickerFormatType.png, discord.StickerFormatType.apng,
+                            discord.StickerFormatType.lottie, discord.StickerFormatType.gif):
             message = self.message(stickers=[NS(format=format_type, url='https://cdn.discordapp.com/stickers/123')])
             finding = await self.service.analyze(message, self.settings, test=True)
-            self.assertEqual(finding.category, 'links')
-        message = self.message(stickers=[NS(format=discord.StickerFormatType.png)])
-        self.assertIsNone(await self.service.analyze(message, self.settings, test=True))
+            self.assertIsNone(finding)
+            self.assertEqual(animated_media(message), (0, []))
+
+    async def test_stickers_do_not_accumulate_link_spam(self):
+        for number in range(1, self.settings['flood_count']):
+            message = self.message(id=number, stickers=[NS(format=discord.StickerFormatType.gif,
+                url=f'https://cdn.discordapp.com/stickers/{number}.gif')])
+            self.assertIsNone(await self.service.analyze(message, self.settings))
+
+    async def test_sticker_does_not_exempt_an_actual_link_or_forbidden_content(self):
+        sticker = NS(format=discord.StickerFormatType.apng, url='https://cdn.discordapp.com/stickers/123')
+        for text, category in [('https://evil.example/path', 'links'), ('vendo conta discord', 'accounts')]:
+            finding = await self.service.analyze(self.message(content=text, stickers=[sticker]), self.settings, test=True)
+            self.assertEqual(finding.category, category)
+
+    async def test_raid_link_overlay_does_not_block_native_stickers(self):
+        message = self.message(stickers=[NS(format=discord.StickerFormatType.lottie)])
+        self.assertIsNone(await self.service.analyze(message, {**self.settings, '_antiraid_block_links': True}, test=True))
 
     async def test_normal_image_uploads_are_not_blocked(self):
         message = self.message(attachments=[NS(filename='foto.png', content_type='image/png')])

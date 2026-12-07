@@ -20,9 +20,11 @@ MAX_ALERT_GROUPS = 128
 @dataclass
 class AlertGroup:
     guild_id: int
-    channel_id: int
+    channel_id: int | None
     last_observed: float
     next_update: float
+    category: str = 'cargos'
+    output_channel_id: int | None = None
     count: int = 0
     critical: bool = False
     queued: bool = False
@@ -89,18 +91,20 @@ class Audit:
 
     def notify(self, guild_id: int, channel_id: int | None, action: str, details: str,
                *, critical: bool = False, fields: list[tuple[str, str, bool]] | None = None,
-               group_key: str | None = None, observed_at: datetime | None = None) -> None:
+               group_key: str | None = None, observed_at: datetime | None = None, category: str | None = None) -> None:
         from protection.common.coordination import correlation
+        from protection.common.log_channels import category_for
+        category = category or category_for(action)
         if correlation.get():
             group_key = 'containment:' + correlation.get()
-        if channel_id and group_key:
+        if group_key:
             observed = (observed_at or discord.utils.utcnow()).timestamp()
-            key = (guild_id, channel_id, group_key)
+            key = (guild_id, channel_id, category + ':' + group_key)
             group = self.groups.get(key)
             # Use the time the Gateway event was received, not worker completion time:
             # a slow Audit Log lookup must not turn one burst into several messages.
             if group is None or abs(observed - group.last_observed) > ALERT_WINDOW:
-                group = AlertGroup(guild_id, channel_id, observed, time.monotonic() + ALERT_INITIAL_DELAY)
+                group = AlertGroup(guild_id, channel_id, observed, time.monotonic() + ALERT_INITIAL_DELAY, category=category)
                 self.groups[key] = group
                 log.warning('security_alert_group_opened guild=%s key=%s', guild_id, group_key)
             group.last_observed = max(group.last_observed, observed)
@@ -111,9 +115,9 @@ class Audit:
             self.enqueue_group(group)
             return
         log.warning('security_event guild=%s action=%s critical=%s', guild_id, action, critical)
-        if channel_id:
+        if channel_id or category:
             try:
-                self.queue.put_nowait((guild_id, channel_id, action, details, critical, fields))
+                self.queue.put_nowait((guild_id, channel_id, action, details, critical, fields, category))
             except asyncio.QueueFull:
                 log.error('security_notification_queue_full guild=%s', guild_id)
 
@@ -131,10 +135,23 @@ class Audit:
                     card = group.card()
                     sent_count = group.count
                 else:
-                    guild_id, channel_id, action, details, critical, fields = item
+                    guild_id, channel_id, action, details, critical, fields, category = item
                     card = embed(action, details, critical=critical, fields=fields)
+                from protection.common.log_channels import destination, category_for, private_log_channel
+                category = group.category if group else category
+                fallback = channel_id
+                channel_id, dedicated = await destination(self.bot, guild_id, category, channel_id)
                 guild = self.bot.get_guild(guild_id)
                 channel = guild.get_channel(channel_id) if guild else None
+                if dedicated and not private_log_channel(guild, channel):
+                    log.error('security_log_channel_invalid guild=%s category=%s', guild_id, category)
+                    channel = guild.get_channel(fallback) if guild and fallback else None
+                    if not private_log_channel(guild, channel):
+                        continue
+                    channel_id = fallback
+                if group and group.output_channel_id != channel_id:
+                    group.message = None
+                    group.output_channel_id = channel_id
                 if channel:
                     if group and group.message is not None:
                         await group.message.edit(embed=card, allowed_mentions=discord.AllowedMentions.none())

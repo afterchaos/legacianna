@@ -45,12 +45,12 @@ class SharedActionsTests(unittest.IsolatedAsyncioTestCase):
         from security.audit import Audit
         audit = Audit(NS())
         async with coordinator(NS()).actor(10, 2):
-            audit.notify(10, 70, 'AutoMod • contenção', 'primeiro', critical=True)
-            audit.notify(10, 70, 'AntiRaid • contenção', 'segundo', critical=True, group_key='other')
+            audit.notify(10, 70, 'AutoMod • resultado da contenção', 'primeiro', critical=True)
+            audit.notify(10, 70, 'AntiRaid • resultado da contenção', 'segundo', critical=True, group_key='other')
         self.assertEqual(len(audit.groups), 1)
         group = next(iter(audit.groups.values()))
         self.assertEqual(group.count, 2)
-        self.assertEqual(set(group.actions), {'AutoMod • contenção', 'AntiRaid • contenção'})
+        self.assertEqual(set(group.actions), {'AutoMod • resultado da contenção', 'AntiRaid • resultado da contenção'})
 
     async def test_two_independent_attackers_can_be_contained(self):
         coordinator = ActionCoordinator()

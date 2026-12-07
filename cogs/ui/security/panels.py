@@ -28,7 +28,7 @@ FEATURES = {
         ('block_links', 'Bloquear links durante raid'), ('strict_spam', 'Apertar limites durante raid'),
         ('restrict_mentions', 'Conter abuso de menções'), ('slowmode', 'Aplicar slowmode'),
         ('remove_attacker_roles', 'Retirar poderes do atacante'), ('timeout_attackers', 'Aplicar timeout em humanos'),
-        ('quarantine_new', 'Verificar entradas durante raid'), ('verify_alert', 'Verificar entradas em alerta')],
+        ('quarantine_new', 'Verificar entradas durante raid confirmada')],
     'cargos': [('block_admin_activation', 'Conter ativação indevida de Administrador')],
 }
 
@@ -80,7 +80,7 @@ class SetupWizard(OwnedView):
         anti = settings['antiraid']
         self.values = dict(logs=anti['log_channel_id'], verification=anti['verification_channel_id'],
                            quarantine=anti['quarantine_role_id'], lockdown=list(anti['lockdown_channels']))
-        self.add_item(SetupPicker(self, 'logs', 'Canal privado de registros dos três módulos', 0))
+        self.add_item(SetupPicker(self, 'logs', 'Canal privado geral (fallback dos registros)', 0))
         self.add_item(SetupPicker(self, 'verification', 'Canal de verificação, distinto dos registros', 1))
         self.add_item(QuarantinePicker(self))
         self.add_item(SetupPicker(self, 'lockdown', 'Canais que serão restringidos durante uma raid', 3, multi=True))
@@ -88,11 +88,11 @@ class SetupWizard(OwnedView):
     def summary(self):
         values = self.values
         return ('**Configuração guiada**\n'
-            f'Registros: {"<#" + str(values["logs"]) + ">" if values["logs"] else "não escolhido"}\n'
+            f'Registros gerais: {"<#" + str(values["logs"]) + ">" if values["logs"] else "não escolhido"}\n'
             f'Verificação: {"<#" + str(values["verification"]) + ">" if values["verification"] else "não escolhido"}\n'
             f'Quarentena: {"<@&" + str(values["quarantine"]) + ">" if values["quarantine"] else "não escolhido"}\n'
             f'Lockdown: {len(values["lockdown"])} canais.\n'
-            'Selecione os recursos e salve. O modo e a autorização de reconstrução são configurados separadamente.')
+            'Selecione os recursos e salve. Os destinos por categoria ficam em Canais de logs no painel. O modo e a reconstrução são configurados separadamente.')
 
     @discord.ui.button(label='Validar e salvar', style=discord.ButtonStyle.success, row=4)
     async def save(self, interaction, button):
@@ -291,3 +291,13 @@ class SecurityPanel(OwnedView):
                 await anti.repo.update(interaction.guild.id, {'verification_message_id': message.id})
                 anti.service.configs[interaction.guild.id] = {**settings, 'verification_message_id': message.id}
         await respond(interaction, 'Botão de verificação publicado ou atualizado. O modo de proteção foi preservado.')
+
+    @discord.ui.button(label='Canais de logs', style=discord.ButtonStyle.primary, row=3)
+    async def logs(self, interaction, button):
+        from cogs.ui.security.logs import LogChannelsPanel
+        if not await acknowledge(interaction):
+            return
+        settings = await self.cog.configuration.read(interaction.guild.id)
+        panel = LogChannelsPanel(self.cog, interaction.guild.id, self.user_id, settings['cargos'].get('log_channels', {}))
+        await interaction.followup.send(panel.summary(), view=panel, ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none())

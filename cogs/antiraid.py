@@ -29,7 +29,7 @@ SECTIONS = {
                   'broadcast_count', 'broadcast_window', 'mention_count',
                   'channel_delete_count', 'channel_create_count', 'destructive_window', 'burst_count', 'burst_window'],
     'verification': ['quarantine_role_id', 'verification_channel_id', 'minimum_stay',
-                     'verification_days', 'verify_alert', 'quarantine_new'],
+                     'verification_days', 'quarantine_new'],
     'containment': ['log_channel_id', 'lockdown_channels', 'pause_invites', 'restrict_messages',
                     'block_links', 'strict_spam', 'restrict_mentions', 'slowmode', 'slowmode_seconds', 'observe',
                     'remove_attacker_roles', 'timeout_attackers', 'timeout_minutes'],
@@ -300,8 +300,17 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
             async with self.service.locks[channel.guild.id % 64]:
                 async with self.repo.guard(channel.guild.id):
                     settings = await self.repo.settings(channel.guild.id)
+                    protected_roles = set()
                     for row in await self.repo.active_quarantines(channel.guild.id):
                         if row['status'] == 'uncontainable':
+                            continue
+                        profile = await self.repo.action(channel.guild.id, f'quarantine:{row["user_id"]}',
+                                                         'quarantine_roles', 0, row['user_id'])
+                        role = channel.guild.get_role(row['role_id'])
+                        if profile and role is not None:
+                            if role.id not in protected_roles:
+                                await self.service.protect_quarantine_channel(channel, settings, role)
+                                protected_roles.add(role.id)
                             continue
                         from antiraid.service import BLOCKED
                         await self.service.change(channel.guild, settings, f'quarantine:{row["user_id"]}',
@@ -394,7 +403,7 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
         await self.unlock_guild(interaction)
         await respond(interaction, 'Lockdown encerrado. Alterações administrativas foram preservadas; confira os registros de recuperação.')
 
-    @app_commands.command(name='quarantine', description='Restringir um membro preservando seus cargos legítimos')
+    @app_commands.command(name='quarantine', description='Guardar cargos removíveis e substituir pelo cargo de quarentena')
     async def quarantine(self, interaction: discord.Interaction, member: discord.Member):
         if not await acknowledge(interaction):
             return
@@ -442,7 +451,7 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
                 'Mensagens serão perdidas. Cargos do bot, gerenciados e quarentena são preservados; vínculos de poder exigem revisão. Nenhuma alteração foi executada.')
             return
         if not self.recovery.ready:
-            raise SecurityError('Aplique migrations/006_antiraid_recovery.sql para habilitar a recuperação automática.')
+            raise SecurityError('Aplique as migrations 006 e 008 para habilitar a recuperação automática.')
         if action in {'retry', 'cancel'}:
             owner(interaction.guild, interaction.user.id)
             if action == 'retry':

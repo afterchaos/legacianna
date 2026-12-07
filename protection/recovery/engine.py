@@ -46,6 +46,9 @@ class TemplateRecovery(RecoveryPlanning, RecoveryJournal, RecoveryExecution):
 
 
     async def schedule(self, guild, state, evidence):
+        from antiraid.rules import server_attack
+        if not server_attack(evidence):
+            return
         settings = await self.cog.repo.settings(guild.id)
         if not self.ready or not settings['enabled'] or settings['observe'] or not settings['recovery_enabled']:
             return
@@ -146,7 +149,7 @@ class TemplateRecovery(RecoveryPlanning, RecoveryJournal, RecoveryExecution):
                         if guild:
                             await self.run(guild, job)
                 elif not warned:
-                    log.warning('antiraid_recovery_pending migration=006 automatic_reset_disabled=true')
+                    log.warning('antiraid_recovery_pending migrations=006,008 automatic_reset_disabled=true')
                     warned = True
             except Exception as error:
                 self.ready = False

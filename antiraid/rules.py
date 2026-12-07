@@ -15,7 +15,7 @@ DEFAULTS = dict(enabled=False, observe=True, log_channel_id=None, quarantine_rol
     critical_count=20, critical_window=15, young_days=7, young_count=5,
     coordinated_users=4, coordinated_window=15, critical_users=10,
     stability_seconds=300, minimum_stay=120, verification_days=7,
-    quarantine_new=True, verify_alert=True, pause_invites=True,
+    quarantine_new=True, verify_alert=False, pause_invites=True,
     restrict_messages=True, block_links=True, strict_spam=True,
     restrict_mentions=True, slowmode=True, slowmode_seconds=15,
     broadcast_count=3, broadcast_window=10, mention_count=6,
@@ -67,6 +67,11 @@ class Evidence:
     suspects: frozenset[int]
 
 
+def server_attack(evidence):
+    return evidence is not None and bool(set(evidence.signals) & {
+        'channel_delete', 'channel_create', 'coordinated_attack'})
+
+
 class Detector:
     def __init__(self, spam=None, mentions=None):
         self.joins = deque(maxlen=1000)
@@ -99,7 +104,8 @@ class Detector:
             message.content, count=settings['broadcast_count'], window=settings['broadcast_window'],
             mention_count=settings['mention_count'], actual=actual, now=now, channel_id=message.channel.id)
         mentions = bool(self.mention_finding) or broadcasts(message.content, actual)
-        self.messages.append((now, message.id, message.author.id, digest, links, bool(spam), mentions, bool(self.mention_finding)))
+        self.messages.append((now, message.id, message.author.id, digest, links, bool(spam), mentions,
+                              bool(self.mention_finding), message.channel.id))
         return self.evaluate(settings, now=now)
 
     def evaluate(self, settings, *, now=None):
@@ -114,7 +120,7 @@ class Detector:
         young = sum(r[2] for r in recent)
         bots = {r[1] for r in recent if r[3]}
         groups, spam, mentions, offenders = {}, set(), set(), set()
-        for _, _, user, digest, links, bad, mass, abuse in self.messages:
+        for _, _, user, digest, links, bad, mass, abuse, _channel in self.messages:
             if digest:
                 groups.setdefault(('text', digest), set()).add(user)
             for host in links:
@@ -130,7 +136,6 @@ class Detector:
             if len(users) >= settings['coordinated_users']:
                 signals.append(kind)
                 suspects.update(users)
-        coordinated = bool(suspects)
         if offenders:
             signals.append('mention_abuse')
             suspects.update(offenders)
@@ -140,10 +145,18 @@ class Detector:
         if young >= settings['young_count']:
             signals.append('young_wave')
         # Join volume plus age alone never confirms an attack.
-        level = int(counts['alert'] >= settings['alert_count'] or bool(set(signals) - {'young_wave'}))
-        if coordinated or (counts['raid'] >= settings['raid_count'] and bots):
-            level = 2
-        strong = coordinated and (len(suspects) >= settings['critical_users'] or len(set(signals) - {'young_wave'}) >= 2)
-        if strong and (counts['critical'] >= settings['critical_count'] or len(suspects) >= settings['critical_users']):
+        level = int(counts['alert'] >= settings['alert_count'] or bool(offenders or bots)
+                    or len(spam) >= settings['coordinated_users'])
+        # Shared greetings, links and several ordinary floods do not prove a raid.
+        # Require many actual abusive pingers sharing a payload across channels.
+        coordinated_attack = set()
+        for users in groups.values():
+            abusive = users & offenders
+            if len(abusive) >= max(settings['critical_users'], settings['coordinated_users']):
+                coordinated_attack.update(abusive)
+        channels = {row[8] for row in self.messages if row[2] in coordinated_attack}
+        if coordinated_attack and len(channels) >= 2:
+            signals.append('coordinated_attack')
+            suspects = coordinated_attack
             level = 3
         return Evidence(level, max(counts.values()), young, tuple(sorted(set(signals))), frozenset(suspects))

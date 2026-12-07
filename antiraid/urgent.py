@@ -136,10 +136,14 @@ class UrgentProtection:
                 result = await self.service.containment.apply(member, settings,
                     dict(level=3, incident_id=f'emergency-{job.token}'))
         # Reporting/quarantine runs later; urgent workers never wait for channel locks.
+        level = 3 if job.signal in {'channel_delete', 'channel_create'} else 1
         event = SimpleNamespace(guild=job.guild, actor_id=job.actor_id, result=result, token=job.token,
-            evidence=Evidence(3, 0, 0, (job.signal,), frozenset({job.actor_id})))
+            evidence=Evidence(level, 0, 0, (job.signal,), frozenset({job.actor_id})))
         key = (job.guild.id, job.actor_id)
-        if key in self.report_pending:
+        if key in self.report_pending and not getattr(self.report_pending[key], 'processing', False):
+            previous = self.report_pending[key].evidence
+            self.report_pending[key].evidence = Evidence(max(previous.level, event.evidence.level), 0, 0,
+                tuple(sorted(set(previous.signals) | set(event.evidence.signals))), previous.suspects | event.evidence.suspects)
             if result:
                 self.report_pending[key].result = result
             return
@@ -153,13 +157,15 @@ class UrgentProtection:
     async def report_worker(self):
         while True:
             key, event = await self.reports.get()
+            event.processing = True
             try:
                 await self.service.emergency_report(event)
             except Exception as error:
                 await self.service.failure(event.guild, self.service.configs.get(event.guild.id, DEFAULTS),
                                            'Relatório de emergência', error)
             finally:
-                self.report_pending.pop(key, None)
+                if self.report_pending.get(key) is event:
+                    self.report_pending.pop(key, None)
                 self.reports.task_done()
 
     async def worker(self, lane):

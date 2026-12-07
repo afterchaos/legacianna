@@ -68,7 +68,7 @@ class Security(commands.Cog):
                         *(asyncio.create_task(self.guard.worker(queue)) for queue in self.guard.member_queues)]
         self.maintenance.start()
         if not self.ready:
-            log.warning('security_schema_pending module_disabled=true migrations=001,003,007')
+            log.warning('security_schema_pending module_disabled=true migrations=001,003,007,008')
 
     async def cog_unload(self):
         self.maintenance.cancel()
@@ -85,7 +85,7 @@ class Security(commands.Cog):
         if interaction.guild is None:
             raise SecurityError('Use este comando dentro do servidor.')
         if not self.ready:
-            raise SecurityError('Módulo indisponível: confira as migrations 001, 003 e 007 e reinicie o bot.')
+            raise SecurityError('Módulo indisponível: confira as migrations 001, 003, 007 e 008 e reinicie o bot.')
         return True
 
     async def report_error(self, interaction, error):
@@ -158,6 +158,8 @@ class Security(commands.Cog):
                 async with self.repo.transaction(guild.id) as c:
                     settings = await self.repo.settings(c, guild.id)
                 self.bot.security_log_channels[guild.id] = settings['log_channel_id']
+                from protection.common.log_channels import remember_routes
+                remember_routes(self.bot, guild.id, settings.get('log_channels', {}))
                 if self.bot.security_overflow:
                     self.audit.notify(guild.id, settings['log_channel_id'], 'Fila de segurança excedida',
                                       'Eventos podem não ter sido processados. Revise o Audit Log imediatamente.', critical=True)

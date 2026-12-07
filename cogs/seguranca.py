@@ -77,10 +77,14 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
         cogs = self.configuration.components()
         if any(cog is None or not cog.ready for cog in cogs.values()):
             text = '\n'.join(f'{LABELS[area]}: {"Disponível" if cog and cog.ready else "Indisponível"}' for area, cog in cogs.items())
-            await respond(interaction, text + '\nConfira o banco e as migrations 001 a 007 e reinicie o bot.')
+            await respond(interaction, text + '\nConfira o banco e as migrations 001 a 008 e reinicie o bot.')
             return
         settings = await self.configuration.read(interaction.guild.id)
         lines = [f'Servidor: **{interaction.guild.name}** (`{interaction.guild.id}`) • versão `{VERSION}`']
+        from protection.common.log_channels import CATEGORIES as LOG_CATEGORIES
+        routes = settings['cargos'].get('log_channels', {})
+        lines.append('**Canais de logs:** ' + ' • '.join(f'{label}: <#{routes[key]}>' if key in routes
+            else f'{label}: geral' for key, label in LOG_CATEGORIES.items()))
         for area, value in settings.items():
             issues = self.configuration.issues(interaction.guild, area, value)
             lines.append(f'**{LABELS[area]}:** {mode_label(value, issues=issues)}')

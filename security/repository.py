@@ -24,8 +24,11 @@ class Repository:
 
     async def settings(self, c: asyncpg.Connection, guild_id: int) -> dict:
         row = await c.fetchrow('SELECT * FROM security_settings WHERE guild_id=$1', guild_id)
-        return dict(row) if row else dict(enabled=False, block_admin_activation=False,
-            log_channel_id=None, mass_threshold=5, observe=False)
+        result = dict(row) if row else dict(enabled=False, block_admin_activation=False,
+            log_channel_id=None, mass_threshold=5, observe=False, log_channels={})
+        raw = result.get('log_channels') or {}
+        result['log_channels'] = json.loads(raw) if isinstance(raw, str) else dict(raw)
+        return result
 
     async def protected(self, c, guild_id: int, role_id: int):
         return await c.fetchrow('SELECT * FROM protected_roles WHERE guild_id=$1 AND role_id=$2',
@@ -60,9 +63,9 @@ class Repository:
             return False
         async with database.pool.acquire(timeout=10) as c:
             # Historical request/approval columns are no longer startup dependencies.
-            return bool(await c.fetchval("""SELECT count(*)=28 FROM information_schema.columns
+            return bool(await c.fetchval("""SELECT count(*)=29 FROM information_schema.columns
                 WHERE table_schema='public' AND
-                ((table_name='security_settings' AND column_name IN ('guild_id','enabled','observe','log_channel_id','mass_threshold','block_admin_activation','updated_at'))
+                ((table_name='security_settings' AND column_name IN ('guild_id','enabled','observe','log_channel_id','log_channels','mass_threshold','block_admin_activation','updated_at'))
                 OR (table_name='protected_roles' AND column_name IN ('guild_id','role_id','requires_approval','added_by'))
                 OR (table_name='role_permissions' AND column_name IN ('guild_id','user_id','role_id','can_grant','can_revoke'))
                 OR (table_name='trusted_users' AND column_name IN ('guild_id','user_id','trust_level','added_by'))
