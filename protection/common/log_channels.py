@@ -17,7 +17,7 @@ CATEGORIES = {
     'cargos': 'Cargos e administração',
     'antiraid': 'Alertas de raid e lockdown',
     'quarentena': 'Quarentena e liberações',
-    'recuperacao': 'Reconstrução do servidor',
+    'recuperacao': 'Backups, restauração e reset',
     'sistema': 'Configuração, falhas e filas',
 }
 
@@ -40,10 +40,10 @@ def validate_routes(value):
 
 def category_for(title):
     text = ''.join(char for char in unicodedata.normalize('NFKD', title.lower()) if not unicodedata.combining(char))
-    if 'antinuke' in text:
-        return 'antinuke'
-    if any(word in text for word in ('reconstr', 'recuperacao', 'template')):
+    if any(word in text for word in ('reconstr', 'recuperacao', 'template', 'backup', 'restauracao')):
         return 'recuperacao'
+    if 'antinuke' in text:
+        return 'sistema' if any(word in text for word in ('configuracao', 'autorizacao', 'confianca')) else 'antinuke'
     if any(word in text for word in ('quarentena', 'liberacao', 'cargos de poder nao devolvidos')):
         return 'quarentena'
     if any(word in text for word in ('falha', 'saturad', 'fila', 'revisao necessaria', 'configuracao')):

@@ -46,8 +46,9 @@ class AntiNukeService:
             channel = await self.repo.db.fetchval('SELECT log_channel_id FROM security_settings WHERE guild_id=$1', guild.id)
         except Exception:
             channel = getattr(self.bot,'security_log_channels',{}).get(guild.id)
+        from protection.common.log_channels import category_for
         security.audit.notify(guild.id, channel, title, description,
-                              fields=fields, critical=True, category='antinuke')
+                              fields=fields, critical=True, category=category_for(title))
 
     async def failure(self, guild, settings, action, error):
         detail = str(error) if isinstance(error, SecurityError) else type(error).__name__
@@ -185,7 +186,7 @@ class AntiNukeService:
         async with raid.service.locks[guild.id % 64]:
             async with raid.repo.guard(guild.id):
                 settings, state = await raid.repo.settings(guild.id), await raid.repo.state(guild.id)
-                raid.service.validate_activation(guild, {**settings, 'observe': False})
+                raid.service.validate_lockdown(guild, {**settings, 'observe': False})
                 old_claims = await lockdown.claims(guild.id)
                 if state['level'] >= 2 and not any(r['source'] == 'antinuke' for r in old_claims):
                     await lockdown.claim(guild.id, 'antiraid', state['incident_id'])

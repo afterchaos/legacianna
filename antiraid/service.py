@@ -159,7 +159,19 @@ class AntiRaidService(QuarantineService):
             raise SecurityError('A proteção contra exclusão de canais exige Ver registro de auditoria e intent de moderação.')
         if not settings['observe'] and settings['timeout_attackers'] and not guild.me.guild_permissions.moderate_members:
             raise SecurityError('A contenção com timeout exige a permissão Moderar membros.')
-        if not settings['observe'] and (settings['restrict_messages'] or settings['slowmode']) and not settings['lockdown_channels']:
+        self.validate_lockdown(guild, settings, require_channels=True)
+
+    def validate_lockdown(self, guild, settings, *, require_channels=False):
+        me = guild.me
+        if me is None:
+            raise SecurityError('Não foi possível confirmar as permissões do bot neste servidor.')
+        if settings['pause_invites'] and not me.guild_permissions.manage_guild:
+            raise SecurityError('A pausa de convites exige Gerenciar servidor.')
+        if settings['lockdown_channels'] and not me.guild_permissions.manage_channels:
+            raise SecurityError('A restrição dos canais exige Gerenciar canais.')
+        if not require_channels and not settings['lockdown_channels'] and not settings['pause_invites']:
+            raise SecurityError('Escolha canais de lockdown ou ative a pausa de convites para a emergência compartilhada.')
+        if require_channels and not settings['observe'] and (settings['restrict_messages'] or settings['slowmode']) and not settings['lockdown_channels']:
             raise SecurityError('Selecione os canais de lockdown em /seguranca painel antes de habilitar contenção automática.')
         for number in settings['lockdown_channels']:
             channel = guild.get_channel(number)
@@ -173,7 +185,7 @@ class AntiRaidService(QuarantineService):
         owners = await claims(guild.id)
         if state['level'] >= 2 and level < state['level']:
             if any(row['source'] != 'antiraid' for row in owners):
-                raise SecurityError('O AntiNuke mantém este lockdown. Revise o incidente e use /antinuke unlock primeiro.')
+                raise SecurityError('O AntiNuke mantém este lockdown. Revise primeiro /seguranca emergencia origem:antinuke acao:encerrar.')
             if level < 2 and any(row['source'] == 'antiraid' for row in owners):
                 await release(guild.id, 'antiraid')
         if level >= 2 and any(row['source'] == 'antinuke' for row in owners) and (

@@ -28,7 +28,7 @@ credenciais ficam no `.env`. Mantenha somente uma instância com o mesmo token.
 | `/seguranca painel` | Mensagens, AntiRaid, cargos, filtros e limites |
 | `/seguranca modo` | Desligado, observar ou proteger, por área ou globalmente |
 | `/seguranca status` | Modos, pendências, filas e incidente |
-| `/seguranca recuperacao` | Prévia, autorização separada, progresso, retomada e cancelamento do reset |
+| `/seguranca recuperacao` | Recuperação com origem explícita: backup real ou reset pelo template |
 | `+sincronizar` | Atualizar comandos neste servidor; exclusivo de proprietários do Security |
 
 Atualização: aplique [007_protection_modes.sql](migrations/007_protection_modes.sql) e [008_log_channels.sql](migrations/008_log_channels.sql), reinicie e use `+sincronizar`. Em `/seguranca painel` → **Canais de logs**, escolha destinos privados para mensagens, punições, cargos, AntiRaid, quarentena, recuperação e sistema. Consulte o [guia da central de segurança](docs/SEGURANCA.md) para os detalhes.
@@ -90,4 +90,6 @@ A reconstrução automática usa a cópia fixa do template `qUBprXShaCNH` e exig
 
 Ataques administrativos, contenção de poderes perigosos e backups reais da estrutura ficam em `/antinuke`. Acesse também **AntiNuke e backups reais** em `/seguranca painel`. Quando ativo em proteção, o AntiNuke assume a detecção estrutural e suspende o reset automático pelo template; o AntiRaid mantém entradas e spam coordenado, e o Role Guard mantém as autorizações individuais.
 
-Aplique manualmente [009_antinuke.sql](migrations/009_antinuke.sql), configure os registros e crie um backup saudável. Ative com `/antinuke enable observar:False` e confirme. O módulo começa desligado; restaurações diferenciais exigem prévia e confirmação em `/antinuke restore`. Instruções, comandos, limites, permissões e arquivos estão em [docs/ANTINUKE.md](docs/ANTINUKE.md). Nenhum deploy ou mudança no servidor oficial é realizado por esta implementação.
+O modo global `/seguranca modo area:todos` inclui AntiNuke disponível. Seus atalhos compartilham a mesma configuração da central. A emergência tem uma única área de controles; backup e template são escolhidos por `origem` em `/seguranca recuperacao`, evitando misturar restauração de cópia real com reset destrutivo.
+
+Aplique manualmente [009_antinuke.sql](migrations/009_antinuke.sql), configure os registros e crie um backup saudável. Ative com `/antinuke enable observar:False` e confirme. O módulo começa desligado; restaurações diferenciais exigem prévia e confirmação em `/seguranca recuperacao origem:backup`. Instruções, comandos, limites, permissões e arquivos estão em [docs/ANTINUKE.md](docs/ANTINUKE.md). Nenhum deploy ou mudança no servidor oficial é realizado por esta implementação.

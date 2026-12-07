@@ -72,12 +72,13 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
         await respond(interaction,str(original) if isinstance(original,(SecurityError,ValueError)) else
             'Operação incompleta. Consulte banco, permissões e hierarquia nos registros.',error=True)
 
-    async def validate_activation(self,guild,settings):
+    async def validate_activation(self,guild,settings, *, role_settings=None):
         me=await guild.fetch_member(self.bot.user.id)
         if not self.bot.intents.members or not self.bot.intents.moderation or not me.guild_permissions.view_audit_log:
             raise SecurityError('Ative Members e Moderation e conceda Ver registro de auditoria.')
         security=self.bot.get_cog('Security')
-        role_settings=await self.repo.db.fetchrow('SELECT enabled,observe FROM security_settings WHERE guild_id=$1',guild.id)
+        if role_settings is None:
+            role_settings=await self.repo.db.fetchrow('SELECT enabled,observe FROM security_settings WHERE guild_id=$1',guild.id)
         if not settings['observe'] and (not security or not security.ready or not role_settings or not role_settings['enabled'] or role_settings['observe']):
             raise SecurityError('Ative a proteção de cargos do Security em /seguranca modo antes do AntiNuke ativo; ela valida concessões individuais protegidas.')
         if not settings['observe'] and settings['remove_powers'] and not me.guild_permissions.manage_roles:
@@ -96,21 +97,14 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
             raise SecurityError('Selecione um canal privado de registros AntiNuke em /seguranca painel → Canais de logs.')
         if settings['lockdown'] and not settings['observe']:
             raid_settings=await self.service.raid.repo.settings(guild.id)
-            self.service.raid.service.validate_activation(guild,{**raid_settings,'observe':False})
+            self.service.raid.service.validate_lockdown(guild,{**raid_settings,'observe':False})
 
     async def change(self,interaction,changes):
         await self.access(interaction,change=True)
+        from protection.configuration import ProtectionConfiguration
         async with self.service.locks[interaction.guild.id % 64]:
-            async with self.service.raid.repo.guard(interaction.guild.id):
-                busy=await self.repo.db.fetchval("SELECT EXISTS(SELECT 1 FROM antiraid_rebuilds WHERE guild_id=$1 AND status IN ('waiting','running','paused'))",interaction.guild.id)
-                if busy:
-                    raise SecurityError('Conclua ou cancele a reconstrução antes de alterar a proteção.')
-                settings={**await self.repo.settings(interaction.guild.id),**changes}
-                from antinuke.rules import validate
-                validate(settings)
-                if settings['enabled']:
-                    await self.validate_activation(interaction.guild,settings)
-                await self.repo.update(interaction.guild.id,changes)
+            await ProtectionConfiguration(self.bot).update(interaction.guild,interaction.user,{'antinuke':changes})
+        settings=await self.repo.settings(interaction.guild.id)
         await self.service.notify(interaction.guild,settings,'AntiNuke • configuração alterada',f'Administrador `{interaction.user.id}` • {changes}')
         await respond(interaction,'Configuração AntiNuke salva. Consulte /antinuke status.')
 
@@ -223,7 +217,7 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
         settings=await self.repo.settings(interaction.guild.id)
         await interaction.followup.send('AntiNuke: ações administrativas e backups reais. AutoMod: mensagens. AntiRaid: entradas e ataques coordenados.\n'
             f'Ativo: {settings["enabled"]} • observação: {settings["observe"]}. Backups: a cada {settings["backup_interval"]//3600} h, retenção {settings["backup_retention"]}.\n'
-            'Ative com /antinuke enable. Ajustes críticos pedem confirmação. A manutenção tem prazo e ações específicas.',
+            'O modo é o mesmo de /seguranca modo area:antinuke; /antinuke enable é um atalho. Ajustes críticos pedem confirmação. A manutenção tem prazo e ações específicas.',
             view=ConfigPanel(self,interaction.user.id,settings),ephemeral=True)
 
     @app_commands.command(name='enable',description='Ativar detecção; escolha explicitamente observação ou proteção')
@@ -241,7 +235,7 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
         await self.access(interaction,change=True)
         async def apply(source):
             await self.change(source,dict(enabled=False))
-        await interaction.followup.send('Desativar novas contenções? Lockdowns existentes permanecem para revisão em /antinuke unlock.',
+        await interaction.followup.send('Desativar novas contenções? Lockdowns existentes permanecem para revisão em /seguranca emergencia acao:encerrar.',
             view=Confirm(self,interaction.user.id,apply),ephemeral=True)
 
     @app_commands.command(name='status',description='Mostrar modo, backups, restauração e propriedade do lockdown')
@@ -255,7 +249,7 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
         await respond(interaction,f'AntiNuke: **{"desativado" if not settings["enabled"] else "observação" if settings["observe"] else "protegendo"}**\n'
             f'Fila: {self.queue.qsize()}/{self.queue.maxsize} • backups: {len(backups)} • intervalo: {settings["backup_interval"]} s\n'
             f'Lockdown solicitado por: {", ".join(r["source"] for r in owners) or "nenhum módulo"}\n'
-            f'Último trabalho compartilhado: {"#"+str(job["id"])+" / "+job["status"]+" / "+job.get("kind","template") if job else "nenhum"}\n'
+            f'Última recuperação: {"#"+str(job["id"])+" / "+job["status"]+" / "+("backup real" if job.get("kind","template")=="snapshot" else "reset por template") if job else "nenhuma"}\n'
             'Manutenções: '+('; '.join(f'{r["user_id"]} até {discord.utils.format_dt(r["maintenance_until"])}' for r in maintenance) or 'nenhuma'))
 
     @app_commands.command(name='limits',description='Consultar e editar limites por tipo de ação administrativa')
@@ -265,8 +259,6 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
         text='\n'.join(f'{LABELS[key]}: **{pair[0]} / {pair[1]} s**' for key,pair in settings['limits'].items())
         await interaction.followup.send(text,view=LimitsPanel(self,interaction.user.id),ephemeral=True)
 
-    @app_commands.command(name='backup',description='Listar backups saudáveis ou criar uma cópia real da estrutura')
-    @app_commands.rename(create='criar')
     async def backup(self,interaction:discord.Interaction,create:bool=False):
         if create:
             await self.access(interaction,change=True)
@@ -275,21 +267,18 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
             await respond(interaction,f'Backup #{number} salvo da estrutura real.')
         else:
             rows=await self.repo.backups(interaction.guild.id)
-            await respond(interaction,'\n'.join(f'#{r["id"]} • {discord.utils.format_dt(r["created_at"])}' for r in rows[:15]) or 'Nenhum backup. Use /antinuke backup criar:True em um servidor saudável.')
+            await respond(interaction,'\n'.join(f'#{r["id"]} • {discord.utils.format_dt(r["created_at"])}' for r in rows[:15]) or 'Nenhum backup. Use /seguranca recuperacao acao:criar_backup em um servidor saudável.')
 
-    @app_commands.command(name='restore',description='Prévia e confirmação de restauração diferencial de um backup')
-    @app_commands.rename(action='acao',backup_id='backup',cleanup='limpar_invasor',allow_dangerous='permissoes_perigosas')
-    @app_commands.choices(action=[app_commands.Choice(name=label,value=value) for label,value in [('Prévia do backup','preview'),('Estado','status'),('Retomar trabalho pausado','retry'),('Cancelar próximas etapas','cancel')]])
     async def restore(self,interaction:discord.Interaction,action:str='status',backup_id:int|None=None,cleanup:bool=False,allow_dangerous:bool=False):
         await self.access(interaction,change=True)
         if action=='preview':
             if backup_id is None:
-                raise SecurityError('Informe o ID listado em /antinuke backup.')
+                raise SecurityError('Informe o ID listado em /seguranca recuperacao acao:backups.')
             preview=await self.restore_engine.preview(interaction.guild,backup_id,cleanup=cleanup,dangerous=allow_dangerous)
             async def apply(source):
                 number=await self.restore_engine.enqueue(source.guild,source.user.id,preview)
                 await self.service.notify(source.guild,{},'AntiNuke • restauração confirmada',f'Trabalho #{number} • backup #{backup_id} • administrador `{source.user.id}`.')
-                await respond(source,f'Restauração #{number} registrada. Acompanhe /antinuke restore acao:status.')
+                await respond(source,f'Restauração #{number} registrada. Acompanhe /seguranca recuperacao origem:backup acao:status.')
             await interaction.followup.send(f'Backup #{backup_id}: recriar {len(preview["missing_roles"])} cargos e {len(preview["missing_channels"])} canais; '
                 f'revisar {len(preview["edit_roles"])} cargos e {len(preview["edit_channels"])} canais existentes.\n'
                 f'Limpeza atribuída ao invasor: {len(preview["cleanup_targets"])} recursos. Permissões perigosas: {allow_dangerous}.\n'
@@ -316,7 +305,6 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
             counters=await self.restore_engine.repo.progress(job['id'])
             await respond(interaction,f'Restauração #{job["id"]} • backup #{job["snapshot_id"]} • {job["status"]}\n{dict(counters)}\n{job["error"] or "Sem falha registrada."}')
 
-    @app_commands.command(name='lockdown',description='Solicitar lockdown usando o mecanismo compartilhado de proteção')
     async def lockdown(self,interaction:discord.Interaction):
         await self.access(interaction,change=True)
         settings=await self.repo.settings(interaction.guild.id)
@@ -326,7 +314,6 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
         await self.service.notify(interaction.guild,settings,'AntiNuke • lockdown manual',f'Solicitado por `{interaction.user.id}`.')
         await respond(interaction,'Lockdown compartilhado solicitado. Confira as medidas e eventuais falhas nos registros.')
 
-    @app_commands.command(name='unlock',description='Revisar incidente e liberar somente o lockdown do AntiNuke')
     async def unlock(self,interaction:discord.Interaction):
         await self.access(interaction,change=True)
         async def apply(source):
@@ -339,8 +326,9 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
             'Lockdowns de outros módulos serão preservados.',view=Confirm(self,interaction.user.id,apply),ephemeral=True)
 
     @app_commands.command(name='history',description='Consultar os dez incidentes administrativos mais recentes')
-    async def history(self,interaction:discord.Interaction):
-        rows=await self.repo.history(interaction.guild.id)
+    @app_commands.rename(member='membro')
+    async def history(self,interaction:discord.Interaction,member:discord.Member|None=None):
+        rows=await self.repo.history(interaction.guild.id,member.id if member else None)
         await respond(interaction,'\n'.join(f'#{r["id"]} • autor `{r["actor_id"]}` • {r["status"]} • {discord.utils.format_dt(r["created_at"])}' for r in rows) or 'Nenhum incidente.')
 
     @app_commands.command(name='test',description='Simular ataques administrativos sem modificar o servidor')

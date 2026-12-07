@@ -11,14 +11,18 @@ Proteção administrativa determinística, desligada por padrão. Não usa IA ne
 | Destruição administrativa, permissões, bots adicionados e webhooks | AntiNuke, quando ativo em proteção |
 | Concessão/revogação individual de cargos protegidos | Role Guard do Security, inclusive durante manutenção |
 | Limites administrativos antigos | Fallback quando AntiNuke está desligado ou em observação |
-| Backup e restauração diferencial da estrutura real | `/antinuke backup` e `/antinuke restore` |
+| Backup e restauração diferencial da estrutura real | `/seguranca recuperacao acao:backups` e `/seguranca recuperacao origem:backup` |
 | Reset destrutivo pelo template fixo antigo | `/seguranca recuperacao`; execução automática suspensa enquanto AntiNuke protege |
 
 O cadastro de confiança continua sendo `trusted_users`. As permissões individuais continuam em `role_permissions`. A contenção reutiliza `AttackerContainment`, coordenação por membro, locks PostgreSQL, snapshots de poderes e o journal existente. O AntiNuke retira somente poderes perigosos; não usa a quarentena que substitui todos os cargos comuns. O Role Guard continua responsável por reverter concessões individuais indevidas.
 
-Recuperação não exige cadastrar antecipadamente verificação, logs ou quarentena. O reset manual pelo template fica em `/seguranca recuperacao acao:iniciar confirmar:True`, após a prévia, e cria os recursos operacionais automaticamente, mesmo com AntiRaid desligado. A restauração diferencial por `/antinuke restore` também não exige ativar a proteção para executar. Configurar esses recursos continua necessário para os recursos de quarentena/proteção que os utilizam.
+Recuperação não exige cadastrar antecipadamente verificação, logs ou quarentena. O reset manual pelo template fica em `/seguranca recuperacao acao:iniciar confirmar:True`, após a prévia, e cria os recursos operacionais automaticamente, mesmo com AntiRaid desligado. A restauração diferencial por `/seguranca recuperacao origem:backup` também não exige ativar a proteção para executar. Configurar esses recursos continua necessário para os recursos de quarentena/proteção que os utilizam.
 
-Não é necessário ativar os dois detectores estruturais. AntiNuke em proteção assume essa responsabilidade. O AutoMod e o AntiRaid ainda precisam ser ativados para suas próprias áreas. `/seguranca modo area:todos` opera os três módulos anteriores; o modo do AntiNuke é explícito e separado em `/antinuke enable`.
+Não é necessário ativar os dois detectores estruturais. AntiNuke em proteção assume essa responsabilidade; os limites de fallback são ocultados no painel e não podem ser alterados como se estivessem ativos. O AutoMod e o AntiRaid ainda precisam ser ativados para suas próprias áreas. `/seguranca modo area:todos` inclui o AntiNuke quando disponível e grava os modos em uma única transação. Para apenas AntiNuke, use `area:antinuke`. `/antinuke enable` é um atalho para a mesma configuração, com as mesmas validações e confirmação.
+
+A área **Emergência compartilhada** do painel reúne convites, canais, menções e slowmode. Os dois módulos utilizam esses mesmos valores. A solicitação do AntiNuke não exige canal de verificação nem cargo de quarentena; sem canais selecionados, deve haver pausa de convites habilitada. Quarentena continua com requisitos próprios.
+
+A central de recuperação é `/seguranca recuperacao`: escolha `origem:backup` para uma cópia real ou `origem:template` para reset. Sem origem, o comando explica as duas opções e não inicia nada. Recuperação, backups e emergência não têm comandos públicos no grupo `/antinuke`; seus serviços internos são chamados apenas pela central. Enquanto AntiNuke protege, não é possível autorizar o reset automático por template; o reset manual confirmado continua disponível.
 
 ## Instalação e SQL no Supabase
 
@@ -26,9 +30,9 @@ Não é necessário ativar os dois detectores estruturais. AntiNuke em proteçã
 2. Execute manualmente o conteúdo de [009_antinuke.sql](../migrations/009_antinuke.sql) no SQL Editor com a conta de migração.
 3. Reinicie o bot na implantação feita por você e sincronize os comandos pelo procedimento habitual do projeto.
 4. Em `/seguranca configurar`, confira canal geral privado, verificação, cargo de quarentena e canais de lockdown.
-5. Em `/seguranca painel` → **Canais de logs**, configure **AntiNuke e ataques administrativos**. Sem destino específico, usa o canal geral privado do Security.
+5. Em `/seguranca painel` → **Canais de logs**, configure **AntiNuke e ataques administrativos** para incidentes e **Backups, restauração e reset** para recuperação. Configuração/confiança vão para **Configuração, falhas e filas**. Sem destino específico, usa o canal geral privado do Security.
 6. Ative o Security com `/seguranca modo modo:proteger area:cargos`. A proteção individual de cargos deve acompanhar o AntiNuke ativo.
-7. Crie a primeira cópia em um servidor saudável com `/antinuke backup criar:True`. Aguarde 30 segundos sem mudanças administrativas.
+7. Crie a primeira cópia em um servidor saudável com `/seguranca recuperacao acao:criar_backup`. Aguarde 30 segundos sem mudanças administrativas.
 8. Abra `/antinuke config`, confira os limites e comece com `/antinuke enable observar:True`. Confirme o botão.
 9. Após revisar os registros, use `/antinuke enable observar:False` e confirme para proteger.
 
@@ -47,7 +51,7 @@ O código e os testes não aplicam migrations, não conectam ao servidor oficial
 
 O proprietário real é identificado por `guild.owner_id`. Não é punido automaticamente. O próprio bot é ignorado pela detecção, o que também identifica as operações legítimas dos outros módulos. Os IDs de proprietários configurados no Security autorizam comandos; não tornam uma conta imune à fiscalização administrativa do AntiNuke.
 
-## Comandos
+## Comandos do AntiNuke e operações na central
 
 | Comando | Uso |
 |---|---|
@@ -56,11 +60,11 @@ O proprietário real é identificado por `guild.owner_id`. Não é punido automa
 | `/antinuke disable` | Desativar novas contenções, sem liberar lockdown pendente |
 | `/antinuke status` | Modo, fila, backups, manutenção e módulos que mantêm lockdown |
 | `/antinuke limits` | Limites separados por ação; alterações confirmadas |
-| `/antinuke backup` | Listar IDs; `criar:True` cria cópia manual |
-| `/antinuke restore acao:preview backup:ID` | Prévia com confirmação; opções de limpeza e permissões perigosas desligadas por padrão |
-| `/antinuke restore acao:status/retry/cancel` | Estado, retomada ou cancelamento dos próximos passos |
-| `/antinuke lockdown` | Solicitar lockdown compartilhado |
-| `/antinuke unlock` | Confirmar revisão e liberar somente a solicitação do AntiNuke |
+| `/seguranca recuperacao acao:backups` | Listar IDs; `acao:criar_backup` cria cópia manual |
+| `/seguranca recuperacao origem:backup acao:preview backup:ID` | Prévia com confirmação; opções de limpeza e permissões perigosas desligadas por padrão |
+| `/seguranca recuperacao origem:backup acao:status/retry/cancel` | Estado, retomada ou cancelamento dos próximos passos |
+| `/seguranca emergencia acao:conter` | Solicitar lockdown compartilhado |
+| `/seguranca emergencia origem:antinuke acao:encerrar` | Confirmar revisão e liberar somente a solicitação do AntiNuke |
 | `/antinuke history` | Dez incidentes mais recentes |
 | `/antinuke test` | Simulação isolada, sem alterações ou registros persistentes |
 
@@ -84,7 +88,7 @@ O resultado é conferido com membros e cargos obtidos novamente pela API. Cargos
 
 Excluir webhook exige ID associado a criação não autorizada e confirmação do criador pelo objeto obtido da API. Expulsar bot exige um evento de adição comprovado, alvo bot e hierarquia suficiente. O banimento opcional não apaga o histórico de mensagens. Intenções são persistidas antes dessas operações; resultados incertos exigem revisão e não são repetidos às cegas.
 
-O lockdown usa o journal anterior, com registro adicional de propriedade por módulo. AntiRaid não pode liberar uma solicitação AntiNuke pendente. `/antinuke unlock` preserva lockdown manual ou já solicitado pelo AntiRaid. Nessa situação, após liberar o AntiNuke, use `/seguranca emergencia acao:encerrar` para revisar o AntiRaid. A desativação de um módulo não apaga suas pendências silenciosamente. Solicitações persistem e medidas compartilhadas são reconciliadas após reinício.
+O lockdown usa o journal anterior, com registro adicional de propriedade por módulo. AntiRaid não pode liberar uma solicitação AntiNuke pendente. `/seguranca emergencia origem:antinuke acao:encerrar` preserva lockdown manual ou já solicitado pelo AntiRaid. Nessa situação, após liberar o AntiNuke, use `/seguranca emergencia acao:encerrar` para revisar o AntiRaid. A desativação de um módulo não apaga suas pendências silenciosamente. Solicitações persistem e medidas compartilhadas são reconciliadas após reinício.
 
 ## Backup e restauração
 
@@ -96,8 +100,8 @@ Fluxo após um incidente:
 
 1. Confira `/antinuke history` e os registros; confirme que o atacante perdeu os poderes ou foi removido.
 2. Revise e libere as solicitações de lockdown. A restauração não libera proteção de outro módulo nem sobrescreve canais ainda bloqueados.
-3. Liste `/antinuke backup` e escolha uma cópia anterior ao ataque.
-4. Abra `/antinuke restore acao:preview backup:ID`. A limpeza opcional só inclui recursos criados pelo autor de um incidente comprovado e ausentes na cópia escolhida.
+3. Liste `/seguranca recuperacao acao:backups` e escolha uma cópia anterior ao ataque.
+4. Abra `/seguranca recuperacao origem:backup acao:preview backup:ID`. A limpeza opcional só inclui recursos criados pelo autor de um incidente comprovado e ausentes na cópia escolhida.
 5. Revise e confirme em até cinco minutos. Mudanças desde a prévia invalidam a confirmação.
 6. Acompanhe `acao:status`. Falhas pausam o trabalho; `retry` retoma com confirmação e `cancel` interrompe os próximos passos.
 7. Revise cargos de poder, autorizações e o botão público de verificação, que pode precisar ser republicado se o canal foi recriado.
@@ -114,7 +118,7 @@ A API entrega eventos e auditoria com latência e limita requisições. Administ
 
 Testes usam mocks, sem tokens ou operações no Discord: limites de cada ação, ações mistas, confiança/manutenção, auditoria ausente/duplicada/antiga, hierarquia, falha no banco, lockdown entre módulos, snapshots incompletos, limpeza validada, tipos de canais, novos IDs e reinício após criação incerta. Execute `python -m unittest discover -s tests -q` com o ambiente virtual do projeto.
 
-Validação local desta entrega: **576 testes aprovados**, incluindo **64 testes novos de AntiNuke** e **11 de recuperação independente da configuração de quarentena**, além de compilação dos módulos novos e `git diff --check`. A migration foi revisada como código; não foi aplicada nem testada contra um PostgreSQL real nesta execução.
+Validação local desta entrega: **604 testes aprovados**, incluindo **64 testes de AntiNuke**, **11 de recuperação independente da configuração de quarentena** e **28 de modos/fluxos compartilhados e registro dos comandos públicos**, além de compilação dos módulos e `git diff --check`. A migration foi revisada como código; não foi aplicada nem testada contra um PostgreSQL real nesta execução.
 
 ## Arquivos desta implementação
 

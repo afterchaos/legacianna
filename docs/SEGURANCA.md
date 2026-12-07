@@ -30,7 +30,8 @@ Em `/seguranca painel`, clique em **Canais de logs**. Escolha a categoria, selec
 | Cargos e administração | Cargos protegidos, concessões, remoções e autorizações | `logs-cargos` |
 | Alertas de raid e lockdown | Níveis de ameaça e contenção do servidor | `logs-antiraid` |
 | Quarentena e liberações | Isolamento e liberação de membros | `logs-quarentena` |
-| Reconstrução | Início, término, falhas e avisos da recuperação | `logs-recuperacao` |
+| Backups, restauração e reset | Backups reais, restaurações e reset por template de ambos os módulos | `logs-recuperacao` |
+| AntiNuke e ataques administrativos | Detecção e resultado da contenção administrativa | `logs-antinuke` |
 | Configuração, falhas e filas | Alterações de configuração e problemas operacionais | `logs-sistema` |
 
 Uma seleção vazia remove o destino específico e volta ao canal geral do módulo. O canal precisa estar neste servidor, privado para `@everyone`, com acesso de leitura/envio/embeds para o bot, e ser distinto da verificação. Categorias podem compartilhar um canal se desejado. Os canais específicos são excluídos do lockdown. A alteração aparece também em `/seguranca status`.
@@ -48,9 +49,9 @@ Se um destino específico for apagado ou ficar público, a entrega tenta o fallb
 | `/seguranca status` | Modos, pendências, filas e estado da reconstrução |
 | `/seguranca modo` | Desligado, observar ou proteger, por área ou em todos os módulos |
 | `/seguranca historico` | Histórico conjunto ou por origem; mensagens de um membro mantêm a reversão de infrações |
-| `/seguranca emergencia` | Aplicar ou encerrar lockdown |
+| `/seguranca emergencia` | Emergência compartilhada; escolha a origem quando os dois módulos mantêm solicitações |
 | `/seguranca quarentena` | Restringir ou liberar um membro após revisão |
-| `/seguranca recuperacao` | Prévia, estado, progresso, retomada, cancelamento e autorização do reset |
+| `/seguranca recuperacao` | Central de backup real e reset por template, com origem explícita |
 | `/seguranca filtro` | Listas/exceções ou importação de palavras de arquivo |
 | `/seguranca teste` | Simulação isolada de texto ou detecção de raid |
 
@@ -60,13 +61,17 @@ O painel mostra **Desligado**, **Somente observando**, **Protegendo**, **Configu
 
 Novas configurações usam `recovery_enabled=false`. Valores explicitamente salvos continuam sendo respeitados. Configurações antigas que dependiam do padrão implícito `true` precisam de autorização explícita nesta versão.
 
-1. Faça `/seguranca recuperacao acao:preview` e confira a hierarquia e a estrutura.
+1. Faça `/seguranca recuperacao origem:template acao:preview` e confira a hierarquia e a estrutura.
 2. Para autorizar, use `/seguranca recuperacao acao:autorizar confirmar:True`.
 3. Para retirar a autorização, use `acao:desautorizar` quando não houver execução pendente. Em reconstruções pendentes, cancele as próximas etapas antes de mudar a configuração.
 
 Autorizar não inicia um reset manual. A execução automática continua exigindo AntiRaid ativo, fora de observação, incidente elegível, contenção confirmada, estabilidade e validação prévia. Por padrão, spam isolado não permite apagar a estrutura. O reset elimina mensagens, posts e histórico dos canais substituídos e cria IDs novos. O template fixo continua sendo `qUBprXShaCNH`.
 
-Para reconstruir manualmente, use `/seguranca recuperacao acao:preview` e depois `/seguranca recuperacao acao:iniciar confirmar:True`. Esse fluxo exige a migration 009 e pode operar com AntiRaid desligado, sem canais de verificação/registros ou cargo de quarentena previamente configurados. A recuperação cria os recursos operacionais necessários automaticamente. Continuam obrigatórios Administrador, hierarquia suficiente, Comunidade quando exigida pelo template, estabilidade e ausência de lockdown pendente. A execução manual não liga o AntiRaid nem autoriza futuros resets automáticos.
+Para reconstruir manualmente, use `/seguranca recuperacao origem:template acao:preview` e depois `/seguranca recuperacao origem:template acao:iniciar confirmar:True`. Esse fluxo exige a migration 009 e pode operar com AntiRaid desligado, sem canais de verificação/registros ou cargo de quarentena previamente configurados. A recuperação cria os recursos operacionais necessários automaticamente. Continuam obrigatórios Administrador, hierarquia suficiente, Comunidade quando exigida pelo template, estabilidade e ausência de lockdown pendente. A execução manual não liga o AntiRaid nem autoriza futuros resets automáticos.
+
+Para recuperar uma cópia real, liste `/seguranca recuperacao acao:backups` e abra `/seguranca recuperacao origem:backup acao:preview backup:ID`. Esse fluxo preserva recursos extras legítimos e exige confirmação no botão. Crie cópias manuais com `acao:criar_backup`. Recuperação, backups e emergência não possuem comandos duplicados no grupo `/antinuke`. Ao retomar ou cancelar, informe a mesma origem para não atuar no outro tipo de trabalho.
+
+**Todos os módulos disponíveis** em `/seguranca modo` inclui AntiNuke. Modo, configuração e validação dos atalhos `/antinuke` passam pela central. A alteração global é atômica e pede confirmação quando inclui AntiNuke. Na área **Emergência compartilhada**, configure os controles usados pelos dois módulos; o botão **Canais da emergência** permite selecionar canais sem passar pelo assistente de quarentena. A área AntiRaid contém entradas e mensagens; a área AntiNuke contém ataques administrativos. Limites estruturais antigos só aparecem quando o fallback está responsável.
 
 ## Responsabilidades e coordenação
 

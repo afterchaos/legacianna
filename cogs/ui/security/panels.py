@@ -6,7 +6,8 @@ from security.audit import embed
 from security.policy import SecurityError, owner
 
 LABELS = {'home': 'Visão geral', 'mensagens': 'Mensagens', 'antiraid': 'AntiRaid',
-          'cargos': 'Cargos protegidos', 'quarentena': 'Quarentena', 'recovery': 'Reconstrução', 'antinuke': 'AntiNuke'}
+          'cargos': 'Cargos protegidos', 'quarentena': 'Quarentena', 'recovery': 'Recuperação', 'antinuke': 'AntiNuke',
+          'emergencia': 'Emergência compartilhada'}
 NUMBERS = {
     'spam': ('mensagens', 'Flood e menções', [('flood_count', 'Mensagens para detectar flood'), ('window_seconds', 'Janela de mensagens (segundos)'),
         ('repeat_count', 'Mensagens repetidas'), ('mention_count', 'Menções na mensagem'), ('broadcast_count', 'Mensagens com everyone/here')]),
@@ -14,20 +15,22 @@ NUMBERS = {
         ('severe_minutes', 'Caso grave (minutos)'), ('history_days', 'Histórico considerado (dias)')]),
     'joins': ('antiraid', 'Entradas de membros', [('alert_count', 'Entradas para alerta'), ('alert_window', 'Janela do alerta (segundos)'),
         ('raid_count', 'Entradas para raid'), ('raid_window', 'Janela de raid (segundos)'), ('young_days', 'Conta recente (dias)')]),
-    'structure': ('antiraid', 'Estrutura: fallback sem AntiNuke ativo', [('channel_delete_count', 'Canais excluídos para conter'), ('channel_create_count', 'Canais criados para conter'),
-        ('destructive_window', 'Janela estrutural (segundos)'), ('burst_count', 'Mensagens em rajada'), ('burst_window', 'Janela da rajada (segundos)')]),
-    'containment': ('antiraid', 'Contenção', [('timeout_minutes', 'Timeout do atacante (minutos)'), ('slowmode_seconds', 'Slowmode durante raid (segundos)'),
+    'structure': ('antiraid', 'Fallback administrativo do AntiRaid', [('channel_delete_count', 'Canais excluídos para conter'), ('channel_create_count', 'Canais criados para conter'),
+        ('destructive_window', 'Janela estrutural (segundos)')]),
+    'bursts': ('antiraid', 'Rajadas de mensagens de bots', [('burst_count', 'Mensagens em rajada'), ('burst_window', 'Janela da rajada (segundos)')]),
+    'containment': ('antiraid', 'AntiRaid: contenção de mensagens', [('timeout_minutes', 'Timeout do atacante (minutos)'),
         ('broadcast_count', 'Mensagens com everyone/here'), ('broadcast_window', 'Janela de everyone/here (segundos)'), ('mention_count', 'Menções por mensagem')]),
+    'emergency': ('antiraid', 'Emergência compartilhada: slowmode', [('slowmode_seconds', 'Slowmode durante emergência (segundos)')]),
     'verification': ('antiraid', 'Quarentena e verificação', [('minimum_stay', 'Permanência mínima (segundos)'), ('verification_days', 'Idade mínima da conta (dias)')]),
     'roles': ('cargos', 'Timeouts e cargos sem AntiNuke ativo', [('mass_threshold', 'Ações por tipo em 15 segundos')]),
-    'recovery': ('antiraid', 'Tempo da reconstrução', [('recovery_quiet_seconds', 'Sem atividade antes do reset (segundos)')]),
+    'recovery': ('antiraid', 'Reset por template: espera de estabilidade', [('recovery_quiet_seconds', 'Sem atividade antes do reset (segundos)')]),
 }
 FEATURES = {
     'mensagens': [('ai_enabled', 'Análise contextual por IA')],
-    'antiraid': [('pause_invites', 'Pausar convites durante raid'), ('restrict_messages', 'Restringir envio durante raid'),
-        ('block_links', 'Bloquear links durante raid'), ('strict_spam', 'Apertar limites durante raid'),
-        ('restrict_mentions', 'Conter abuso de menções'), ('slowmode', 'Aplicar slowmode'),
-        ('remove_attacker_roles', 'Retirar poderes do atacante'), ('timeout_attackers', 'Aplicar timeout em humanos'),
+    'emergencia': [('pause_invites', 'Pausar convites na emergência'), ('restrict_messages', 'Restringir envio nos canais escolhidos'),
+        ('restrict_mentions', 'Restringir menções nos canais escolhidos'), ('slowmode', 'Aplicar slowmode nos canais escolhidos')],
+    'antiraid': [('block_links', 'Bloquear links durante raid'), ('strict_spam', 'Apertar limites durante raid'),
+        ('remove_attacker_roles', 'Retirar poderes por ataque de mensagens'), ('timeout_attackers', 'Timeout por ataque de mensagens'),
         ('quarantine_new', 'Verificar entradas durante raid confirmada')],
     'cargos': [('block_admin_activation', 'Conter ativação indevida de Administrador')],
 }
@@ -106,7 +109,7 @@ class NumericModal(discord.ui.Modal):
     def __init__(self, picker, key):
         area, label, fields = NUMBERS[key]
         super().__init__(title=label, timeout=300)
-        self.picker, self.area, self.inputs = picker, area, {}
+        self.picker, self.area, self.inputs, self.key = picker, area, {}, key
         for field, title in fields:
             value = discord.ui.TextInput(label=title[:45], default=str(picker.settings[area][field]), max_length=7)
             self.inputs[field] = value
@@ -116,6 +119,10 @@ class NumericModal(discord.ui.Modal):
         if not await self.picker.interaction_check(interaction) or not await acknowledge(interaction):
             return
         try:
+            if self.key == 'structure':
+                from protection.common.runtime import structural_owner
+                if await structural_owner(self.picker.cog.bot, interaction.guild.id) == 'antinuke':
+                    raise SecurityError('O AntiNuke assumiu a proteção administrativa. Edite os limites em /antinuke limits.')
             values = {key: int(field.value.strip()) for key, field in self.inputs.items()}
             await self.picker.cog.configuration.update(interaction.guild, interaction.user, {self.area: values})
             await respond(interaction, 'Limites salvos. Consulte /seguranca status.')
@@ -130,9 +137,14 @@ class NumberSelect(discord.ui.Select):
     def __init__(self, picker):
         self.picker = picker
         super().__init__(placeholder='Quais limites deseja ajustar?', options=[
-            discord.SelectOption(label=label, value=key) for key, (_, label, _) in NUMBERS.items()])
+            discord.SelectOption(label=label, value=key) for key, (_, label, _) in NUMBERS.items()
+            if key != 'structure' or not picker.nuke_active])
 
     async def callback(self, interaction):
+        if self.values[0] == 'structure':
+            from protection.common.runtime import structural_owner
+            if await structural_owner(self.picker.cog.bot, interaction.guild.id) == 'antinuke':
+                raise SecurityError('O AntiNuke assumiu a proteção administrativa. Edite os limites em /antinuke limits.')
         await interaction.response.send_modal(NumericModal(self.picker, self.values[0]))
 
 
@@ -140,12 +152,13 @@ class LimitPicker(OwnedView):
     def __init__(self, cog, user_id, settings):
         super().__init__(cog, user_id)
         self.settings = settings
+        self.nuke_active = settings.get('antinuke', {}).get('enabled', False) and not settings.get('antinuke', {}).get('observe', True)
         self.add_item(NumberSelect(self))
 
 
 class FeatureSelect(discord.ui.Select):
     def __init__(self, panel, area, settings):
-        self.panel, self.area, self.settings = panel, area, settings
+        self.panel, self.area, self.settings = panel, 'antiraid' if area == 'emergencia' else area, settings
         super().__init__(placeholder='Selecione uma opção para ligar ou desligar', options=[
             discord.SelectOption(label=label, value=key, description='Ligado' if settings[key] else 'Desligado')
             for key, label in FEATURES[area]])
@@ -164,6 +177,26 @@ class FeaturePanel(OwnedView):
     def __init__(self, cog, user_id, area, settings):
         super().__init__(cog, user_id)
         self.add_item(FeatureSelect(self, area, settings))
+
+
+class EmergencyChannels(OwnedView):
+    def __init__(self, cog, user_id, settings):
+        super().__init__(cog, user_id)
+        self.values = {'lockdown': list(settings['lockdown_channels'])}
+        self.add_item(SetupPicker(self, 'lockdown', 'Canais da emergência compartilhada', 0, multi=True))
+
+    def summary(self):
+        return f'Emergência compartilhada: {len(self.values["lockdown"])} canais selecionados. AntiRaid e AntiNuke usam a mesma seleção. Sem canais, a pausa de convites deve estar ativa.'
+
+    @discord.ui.button(label='Salvar canais da emergência', style=discord.ButtonStyle.primary, row=1)
+    async def save(self, interaction, button):
+        if not await acknowledge(interaction):
+            return
+        settings = await self.cog.configuration.read(interaction.guild.id)
+        proposed = {**settings['antiraid'], 'lockdown_channels': self.values['lockdown']}
+        self.cog.configuration.components()['antiraid'].service.validate_lockdown(interaction.guild, proposed)
+        await self.cog.configuration.update(interaction.guild, interaction.user, {'antiraid': {'lockdown_channels': self.values['lockdown']}})
+        await respond(interaction, 'Canais da emergência compartilhada salvos. Essa seleção não muda o modo nem solicita lockdown.')
 
 
 class AreaSelect(discord.ui.Select):
@@ -192,17 +225,25 @@ class SecurityPanel(OwnedView):
             'antinuke': 'Abra AntiNuke neste painel ou /antinuke config. Quando ativo em proteção, assume ataques administrativos; AntiRaid mantém entradas e spam coordenado. Restore usa backup real com prévia e confirmação.',
             'mensagens': 'Conteúdo, links, palavras e infrações individuais de pessoas. Bots e webhooks são fiscalizados pelo AntiRaid.',
             'antiraid': 'Entradas, bots maliciosos e spam coordenado. Quando AntiNuke protege, limites administrativos ficam em /antinuke limits; os limites estruturais do AntiRaid servem de fallback.',
-            'cargos': 'Proteção de cargos, autorizações individuais e reversão de timeouts abusivos. Exclusões de canais usam o AntiRaid ativo ou o fallback administrativo.',
+            'cargos': 'Autorizações individuais de cargos protegidos e reversão de timeouts abusivos. Ataques administrativos ficam no AntiNuke ativo; os controles antigos servem de fallback.',
             'quarentena': 'Use /seguranca quarentena para restringir ou liberar um membro. A verificação pública não concede liberação automática a suspeitos.',
-            'recovery': 'Backup real: /antinuke restore (diferencial, com confirmação). Reset destrutivo pelo template antigo: /seguranca recuperacao; fica suspenso enquanto AntiNuke protege a estrutura.',
+            'recovery': 'Use /seguranca recuperacao e escolha a origem: backup real preserva recursos extras legítimos; template faz reset completo e apaga mensagens. Reset automático fica suspenso enquanto AntiNuke protege. Reset manual exige confirmação.',
+            'emergencia': 'Uma única configuração para AntiRaid e AntiNuke: convites, canais, menções e slowmode. Cada módulo mantém sua própria solicitação de lockdown. Use /seguranca emergencia para conter ou revisar a solicitação.',
         }
         fields = []
-        for area in ('mensagens', 'antiraid', 'cargos'):
-            issues = self.cog.configuration.issues(guild, area, settings[area])
+        for area in ('mensagens', 'antiraid', 'antinuke', 'cargos'):
+            if area not in settings:
+                continue
+            issues = self.cog.configuration.issues(guild, area, settings[area]) if settings[area]['enabled'] else []
             fields.append((LABELS[area], mode_label(settings[area], issues=issues), True))
             if issues:
                 fields.append((f'Pendência em {LABELS[area]}', '\n'.join(issues), False))
-        fields.append(('Reconstrução automática', 'Autorizada' if settings['antiraid']['recovery_enabled'] else 'Não autorizada', False))
+        nuke = settings.get('antinuke', {})
+        nuke_active = nuke.get('enabled', False) and not nuke.get('observe', True)
+        fields.append(('Ataques administrativos', 'AntiNuke; limites de fallback suspensos' if nuke_active else 'Fallback AntiRaid / Security', False))
+        reset = 'Suspenso enquanto AntiNuke protege' if nuke_active else 'Autorizado' if settings['antiraid']['recovery_enabled'] else 'Não autorizado'
+        fields.append(('Reset automático pelo template', reset, False))
+        fields.append(('Recuperação', '/seguranca recuperacao • escolha backup real ou template', False))
         return embed(f'Segurança • {LABELS[self.area]}', descriptions[self.area], fields=fields)
 
     @discord.ui.button(label='AntiNuke e backups reais', style=discord.ButtonStyle.primary, row=4)
@@ -230,11 +271,22 @@ class SecurityPanel(OwnedView):
     async def features(self, interaction, button):
         if not await acknowledge(interaction):
             return
+        if self.area == 'antinuke':
+            await self.antinuke.callback(interaction)
+            return
         if self.area not in FEATURES:
             raise SecurityError('Selecione Mensagens, AntiRaid ou Cargos no menu. Reconstrução tem autorização separada.')
         settings = await self.cog.configuration.read(interaction.guild.id)
         await interaction.followup.send('Escolha uma opção para alternar.', ephemeral=True,
-            view=FeaturePanel(self.cog, self.user_id, self.area, settings[self.area]))
+            view=FeaturePanel(self.cog, self.user_id, self.area, settings['antiraid' if self.area == 'emergencia' else self.area]))
+
+    @discord.ui.button(label='Canais da emergência', row=4)
+    async def emergency_channels(self, interaction, button):
+        if not await acknowledge(interaction):
+            return
+        settings = await self.cog.configuration.read(interaction.guild.id)
+        view = EmergencyChannels(self.cog, self.user_id, settings['antiraid'])
+        await interaction.followup.send(view.summary(), view=view, ephemeral=True)
 
     @discord.ui.button(label='Gerenciar cargos protegidos', row=2)
     async def roles(self, interaction, button):

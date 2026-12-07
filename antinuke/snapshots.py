@@ -59,7 +59,7 @@ class Snapshots:
 
     async def healthy(self, guild):
         if guild.id in self.cog.overflow:
-            raise SecurityError('Houve perda de eventos na fila. Revise o servidor e confirme /antinuke unlock antes de criar outro backup.')
+            raise SecurityError('Houve perda de eventos na fila. Revise o servidor e confirme /seguranca emergencia origem:antinuke acao:encerrar antes de criar outro backup.')
         if await claims(guild.id):
             raise SecurityError('Há lockdown ativo. Revise a contenção antes de criar um backup saudável.')
         pending = await self.repo.db.fetchval("SELECT EXISTS(SELECT 1 FROM antinuke_incidents WHERE guild_id=$1 "

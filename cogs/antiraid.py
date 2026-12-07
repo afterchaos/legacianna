@@ -75,7 +75,15 @@ class SettingsModal(discord.ui.Modal, title='Legacy Security • AntiRaid'):
                             raise SecurityError('Libere as quarentenas pendentes antes de trocar o cargo ou canal de verificação.')
                     merged = {**current, **changes}
                     validate(merged)
+                    if any(changes.get(key,current[key]) != current[key] for key in ('channel_delete_count','channel_create_count','destructive_window')):
+                        from protection.common.runtime import structural_owner
+                        if await structural_owner(self.cog.bot, interaction.guild.id) == 'antinuke':
+                            raise SecurityError('A proteção administrativa está no AntiNuke. Ajuste /antinuke limits; estes limites são apenas fallback.')
                     if self.section == 'recovery' and merged['recovery_enabled']:
+                        if not current['recovery_enabled']:
+                            from protection.common.runtime import structural_owner
+                            if await structural_owner(self.cog.bot, interaction.guild.id) == 'antinuke':
+                                raise SecurityError('O AntiNuke suspende o reset automático por template. Use a central /seguranca recuperacao para backup ou reset manual.')
                         await self.cog.recovery.plan(interaction.guild, merged, [], members=False)
                     elif current['enabled'] and self.section != 'recovery':
                         self.cog.service.validate_activation(interaction.guild, merged)
@@ -458,7 +466,7 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
             raise SecurityError('Aplique as migrations 006 e 008 para habilitar a recuperação automática.')
         current_job = await self.recovery.repo.latest(interaction.guild.id)
         if current_job and current_job.get('kind','template') == 'snapshot':
-            raise SecurityError('O trabalho atual usa um backup real do AntiNuke. Consulte /antinuke restore para estado, retomada ou cancelamento com confirmação.')
+            raise SecurityError('O trabalho atual usa um backup real. Consulte /seguranca recuperacao origem:backup para estado, retomada ou cancelamento com confirmação.')
         if action in {'retry', 'cancel'}:
             owner(interaction.guild, interaction.user.id)
             if action == 'retry':

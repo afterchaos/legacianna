@@ -64,7 +64,7 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
     async def setup_panel(self, interaction: discord.Interaction):
         await self.open_setup(interaction)
 
-    @app_commands.command(name='painel', description='Abrir a central de mensagens, AntiRaid, cargos e reconstrução')
+    @app_commands.command(name='painel', description='Central de mensagens, AntiRaid, AntiNuke, emergência e recuperação')
     async def panel(self, interaction: discord.Interaction):
         owner(interaction.guild, interaction.user.id)
         settings = await self.configuration.read(interaction.guild.id)
@@ -81,18 +81,14 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
             return
         settings = await self.configuration.read(interaction.guild.id)
         lines = [f'Servidor: **{interaction.guild.name}** (`{interaction.guild.id}`) • versão `{VERSION}`']
-        nuke = self.bot.get_cog('AntiNuke')
-        if nuke and nuke.ready:
-            value = await nuke.repo.settings(interaction.guild.id)
-            lines.append(f'**AntiNuke:** {mode_label(value)} • /antinuke config • backups e restauração real')
-        else:
+        if 'antinuke' not in settings:
             lines.append('**AntiNuke:** indisponível; confira migration 009.')
         from protection.common.log_channels import CATEGORIES as LOG_CATEGORIES
         routes = settings['cargos'].get('log_channels', {})
         lines.append('**Canais de logs:** ' + ' • '.join(f'{label}: <#{routes[key]}>' if key in routes
             else f'{label}: geral' for key, label in LOG_CATEGORIES.items()))
         for area, value in settings.items():
-            issues = self.configuration.issues(interaction.guild, area, value)
+            issues = await self.configuration.diagnose(interaction.guild, area, value)
             lines.append(f'**{LABELS[area]}:** {mode_label(value, issues=issues)}')
             lines.extend(f'• {issue}' for issue in issues)
         anti, auto = cogs['antiraid'], cogs['mensagens']
@@ -102,7 +98,11 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
         lines.append('Urgência: ' + ' • '.join(f'{lane} {queue.qsize()}/{queue.maxsize}' for lane, queue in anti.urgent.queues.items()))
         cleaner = auto.cleaner
         lines.append(f'Limpeza: {len(cleaner.futures) + cleaner.deferred_count}/{cleaner.capacity} pendências')
-        lines.append(f'Reconstrução: {"autorizada" if settings["antiraid"]["recovery_enabled"] else "não autorizada"} • banco {"disponível" if anti.recovery.ready else "indisponível"}')
+        from protection.common.runtime import structural_owner
+        administrator = await structural_owner(self.bot, interaction.guild.id)
+        lines.append(f'Ações administrativas: {"AntiNuke" if administrator == "antinuke" else "AntiRaid (fallback)" if administrator == "antiraid" else "Security (fallback)"}')
+        automatic = 'suspenso: AntiNuke protege a estrutura' if administrator == 'antinuke' else 'autorizado' if settings['antiraid']['recovery_enabled'] else 'não autorizado'
+        lines.append(f'Reset automático pelo template: {automatic}. Backup real: /seguranca recuperacao origem:backup.')
         if anti.recovery.ready:
             job = await anti.recovery.repo.latest(interaction.guild.id)
             if job:
@@ -111,15 +111,32 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
 
     @app_commands.command(name='modo', description='Escolher desligado, somente observar ou proteger; não autoriza reset')
     @app_commands.choices(modo=options([('desligado', 'Desligado'), ('observar', 'Somente observar'), ('proteger', 'Proteger')]),
-                          area=options([('todos', 'Todos os módulos'), ('mensagens', 'Mensagens'), ('antiraid', 'AntiRaid'), ('cargos', 'Cargos')]))
+                          area=options([('todos', 'Todos os módulos disponíveis'), ('mensagens', 'Mensagens'), ('antiraid', 'AntiRaid: entradas e spam coordenado'), ('antinuke', 'AntiNuke: ataques administrativos'), ('cargos', 'Cargos protegidos')]))
     async def mode(self, interaction: discord.Interaction, modo: str, area: str = 'todos'):
-        await self.configuration.set_mode(interaction.guild, interaction.user, modo, area)
-        await respond(interaction, f'Modo salvo: {modo} • {area}. A autorização de reconstrução foi preservada.\n'
-            'Quarentenas existentes continuam sujeitas à revisão. Consulte /seguranca status.')
+        async def apply(source):
+            await self.configuration.set_mode(source.guild, source.user, modo, area)
+            await respond(source, f'Modo salvo: {modo} • {area}. Todos inclui os módulos disponíveis, inclusive AntiNuke.\n'
+                'Reset por template e restauração de backup têm confirmação própria em /seguranca recuperacao. Consulte /seguranca status.')
+        nuke = self.configuration.optional().get('antinuke')
+        if nuke and area in {'todos', 'antinuke'}:
+            await nuke.access(interaction, change=True)
+            from cogs.ui.security.antinuke import Confirm
+            await interaction.followup.send(f'Confirmar modo **{modo}** em **{area}**? '
+                'O AntiNuke participa desta alteração. Lockdowns pendentes continuam exigindo revisão.',
+                view=Confirm(nuke, interaction.user.id, apply), ephemeral=True)
+            return
+        await apply(interaction)
 
     @app_commands.command(name='historico', description='Consultar registros de segurança, mensagens ou incidentes de raid')
-    @app_commands.choices(origem=options([('todos', 'Todos os registros'), ('mensagens', 'Infrações de mensagens'), ('antiraid', 'Incidentes de raid'), ('cargos', 'Proteção administrativa')]))
+    @app_commands.choices(origem=options([('todos', 'Todos os registros'), ('mensagens', 'Infrações de mensagens'), ('antiraid', 'Entradas e spam coordenado'), ('antinuke', 'Ataques administrativos'), ('cargos', 'Cargos protegidos e timeouts abusivos')]))
     async def history(self, interaction: discord.Interaction, origem: str = 'todos', membro: discord.Member | None = None):
+        if origem == 'antinuke':
+            nuke = self.bot.get_cog('AntiNuke')
+            if nuke is None:
+                raise SecurityError('AntiNuke indisponível.')
+            await nuke.access(interaction)
+            await nuke.history.callback(nuke, interaction, member=membro)
+            return
         if origem == 'mensagens':
             if membro is None:
                 raise SecurityError('Selecione um membro para consultar e reverter infrações de mensagens.')
@@ -143,15 +160,35 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
             details = decoded(row['details']) or {}
             correlation_id = details.get('correlation_id')
             label = MESSAGE_ACTIONS.get(row['action'], row['action']) if row['source'] == 'mensagens' else ACTIONS.get(row['action'], row['action'])
+            if row['action'] == 'antinuke_event':
+                label = details.get('title', 'AntiNuke • evento')
             lines.append(f'{row["source"]} #{row["id"]} • {label} • {discord.utils.format_dt(row["created_at"])}'
                          + (f' • grupo {correlation_id[:8]}' if correlation_id else ''))
         await respond(interaction, '\n'.join(lines) or 'Nenhum registro encontrado.')
 
     @app_commands.command(name='emergencia', description='Aplicar ou encerrar lockdown; confira o resultado no status')
-    @app_commands.choices(acao=options([('conter', 'Aplicar lockdown'), ('encerrar', 'Encerrar lockdown')]))
-    async def emergency(self, interaction: discord.Interaction, acao: str):
+    @app_commands.choices(acao=options([('conter', 'Aplicar lockdown'), ('encerrar', 'Encerrar solicitação de lockdown')]),
+        origem=options([('antiraid', 'AntiRaid: entradas e spam coordenado'), ('antinuke', 'AntiNuke: ataque administrativo')]))
+    async def emergency(self, interaction: discord.Interaction, acao: str, origem: str | None = None):
         if acao not in {'conter', 'encerrar'}:
             raise SecurityError('Ação de emergência inválida.')
+        from protection.common.lockdown import claims
+        from protection.common.runtime import structural_owner
+        if origem is None and acao == 'encerrar':
+            owners = {row['source'] for row in await claims(interaction.guild.id)}
+            if len(owners) > 1:
+                raise SecurityError('AntiRaid e AntiNuke mantêm solicitações próprias. Revise primeiro origem:antinuke e depois origem:antiraid; uma proteção não libera a outra.')
+            origem = next(iter(owners), 'antiraid')
+        if origem is None:
+            origem = 'antinuke' if await structural_owner(self.bot, interaction.guild.id) == 'antinuke' else 'antiraid'
+        if origem == 'antinuke':
+            nuke = self.bot.get_cog('AntiNuke')
+            if nuke is None:
+                raise SecurityError('AntiNuke indisponível.')
+            await nuke.access(interaction, change=True)
+            callback = nuke.lockdown if acao == 'conter' else nuke.unlock
+            await callback(interaction)
+            return
         anti = await self.anti_access(interaction)
         callback = anti.lockdown if acao == 'conter' else anti.unlock
         await callback.callback(anti, interaction)
@@ -165,12 +202,40 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
         callback = anti.quarantine if acao == 'restringir' else anti.release
         await callback.callback(anti, interaction, membro)
 
-    @app_commands.command(name='recuperacao', description='Prévia e estado do reset; autorizar é separado de ativar a proteção')
+    @app_commands.command(name='recuperacao', description='Central de recuperação: backup real ou reset pelo template')
     @app_commands.choices(acao=options([('preview', 'Prévia sem alterações'), ('status', 'Estado'), ('retry', 'Retomar'),
         ('cancel', 'Cancelar próximas etapas'), ('iniciar', 'Reconstruir agora pelo template (reset)'),
-        ('autorizar', 'Autorizar reset automático após raid estrutural'), ('desautorizar', 'Desautorizar reset automático')]))
+        ('backups', 'Listar backups reais'), ('criar_backup', 'Criar backup real agora'),
+        ('autorizar', 'Autorizar reset automático após raid estrutural'), ('desautorizar', 'Desautorizar reset automático')]),
+        origem=options([('backup', 'Backup real: restaurar estrutura salva'), ('template', 'Template: reset completo e perda de mensagens')]))
     @app_commands.describe(confirmar='Autorizar permite apagar canais e mensagens para reconstruir o template')
-    async def recovery(self, interaction: discord.Interaction, acao: str = 'status', confirmar: bool = False):
+    async def recovery(self, interaction: discord.Interaction, acao: str = 'status', confirmar: bool = False,
+                       origem: str | None = None, backup: int | None = None,
+                       limpar_invasor: bool = False, permissoes_perigosas: bool = False):
+        template_only = acao in {'autorizar', 'desautorizar', 'iniciar'}
+        if acao in {'backups', 'criar_backup'} and origem == 'template':
+            raise SecurityError('Listar backups pertence à recuperação por cópia real. Use acao:backups sem origem:template.')
+        if template_only and origem == 'backup':
+            raise SecurityError('Essa ação pertence ao reset por template. Para backup real, escolha acao:preview e informe backup:ID; a execução usa botão de confirmação.')
+        if origem == 'backup' or acao in {'backups', 'criar_backup'}:
+            nuke = self.bot.get_cog('AntiNuke')
+            if nuke is None:
+                raise SecurityError('Backups reais indisponíveis. Confira o AntiNuke e a migration 009.')
+            await nuke.access(interaction)
+            if acao in {'backups', 'criar_backup'}:
+                await nuke.backup(interaction, create=acao == 'criar_backup')
+            else:
+                await nuke.restore(interaction, action=acao, backup_id=backup,
+                    cleanup=limpar_invasor, allow_dangerous=permissoes_perigosas)
+            return
+        if origem is None and not template_only:
+            if acao == 'status':
+                await respond(interaction, '**Backup real:** restaura uma cópia salva, preservando recursos extras legítimos. '
+                    'Use origem:backup; liste IDs com acao:backups.\n'
+                    '**Template:** substitui canais e cargos comuns e apaga suas mensagens. Use origem:template.\n'
+                    'Escolha a origem para consultar o trabalho, abrir a prévia, retomar ou cancelar.')
+                return
+            raise SecurityError('Escolha origem:backup para restaurar uma cópia salva ou origem:template para o reset completo.')
         anti = await self.anti_access(interaction, read_only=True)
         if acao == 'iniciar':
             owner(interaction.guild, interaction.user.id)
@@ -217,7 +282,7 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
             job = await anti.recovery.repo.latest(interaction.guild.id)
             if job:
                 if job.get('kind','template') == 'snapshot':
-                    await respond(interaction,f'Restauração por backup #{job["id"]}: {job["status"]}. Use /antinuke restore para detalhes, retomada ou cancelamento.')
+                    await respond(interaction,f'Restauração por backup #{job["id"]}: {job["status"]}. Use /seguranca recuperacao origem:backup para detalhes, retomada ou cancelamento.')
                     return
                 labels = {'waiting': 'Aguardando contenção e estabilidade', 'running': 'Reconstruindo',
                           'paused': 'Pausada para revisão', 'completed': 'Concluída', 'cancelled': 'Cancelada'}

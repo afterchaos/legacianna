@@ -110,8 +110,9 @@ class AntiNukeRepository:
         await self.db.execute('UPDATE antinuke_incidents SET status=$2,result=$3::jsonb,updated_at=now() WHERE id=$1',
                               number, status, json.dumps(result))
 
-    async def history(self, guild_id):
-        return await self.db.fetch('SELECT * FROM antinuke_incidents WHERE guild_id=$1 ORDER BY id DESC LIMIT 10', guild_id)
+    async def history(self, guild_id, actor_id=None):
+        return await self.db.fetch('SELECT * FROM antinuke_incidents WHERE guild_id=$1 '
+            'AND ($2::bigint IS NULL OR actor_id=$2) ORDER BY id DESC LIMIT 10', guild_id, actor_id)
 
     async def backups(self, guild_id):
         return await self.db.fetch('SELECT id,created_at,digest FROM antinuke_backups WHERE guild_id=$1 ORDER BY id DESC LIMIT 50', guild_id)

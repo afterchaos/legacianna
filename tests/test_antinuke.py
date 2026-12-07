@@ -383,7 +383,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ui_and_command_surface_valid(self):
         cog=AntiNuke(NS())
-        self.assertEqual({c.name for c in cog.__cog_app_commands__},{'config','enable','disable','status','limits','backup','restore','lockdown','unlock','history','test'})
+        self.assertEqual({c.name for c in cog.__cog_app_commands__},{'config','enable','disable','status','limits','history','test'})
         for view in (ConfigPanel(cog,1,DEFAULTS),LimitsPanel(cog,1),AuthorizationPanel(cog,1)):
             self.assertLessEqual(len(view.children),25)
             for child in view.children:

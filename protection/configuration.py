@@ -10,6 +10,7 @@ from security.policy import SecurityError, owner
 from protection.common.log_channels import validate_routes, remember_routes
 
 AREAS = ('mensagens', 'antiraid', 'cargos')
+OPTIONAL_AREAS = {'antinuke': 'AntiNuke'}
 
 
 def mode_label(settings, *, ready=True, issues=()):
@@ -30,6 +31,10 @@ class ProtectionConfiguration:
         return {'mensagens': self.bot.get_cog('Automod'), 'antiraid': self.bot.get_cog('AntiRaid'),
                 'cargos': self.bot.get_cog('Security')}
 
+    def optional(self):
+        return {area: cog for area, name in OPTIONAL_AREAS.items()
+                if (cog := self.bot.get_cog(name)) is not None and cog.ready}
+
     def require_ready(self):
         cogs = self.components()
         if any(cog is None or not cog.ready for cog in cogs.values()):
@@ -43,12 +48,17 @@ class ProtectionConfiguration:
                 return dict(await cogs['cargos'].repo.settings(connection, guild_id))
         values = await asyncio.gather(cogs['mensagens'].repo.settings(guild_id),
                                       cogs['antiraid'].repo.settings(guild_id), roles())
-        return dict(zip(AREAS, values))
+        result = dict(zip(AREAS, values))
+        for area, cog in self.optional().items():
+            result[area] = await cog.repo.settings(guild_id)
+        return result
 
     def issues(self, guild, area, settings):
         cogs = self.components()
         try:
-            if area == 'antiraid':
+            if area == 'antinuke':
+                return []  # Activation is validated asynchronously in _validate().
+            elif area == 'antiraid':
                 cogs[area].service.validate_activation(guild, settings)
             elif area == 'cargos':
                 return cogs[area].service.diagnose(guild, settings)
@@ -63,13 +73,27 @@ class ProtectionConfiguration:
             return [str(error)]
         return []
 
+    async def diagnose(self, guild, area, settings):
+        if not settings['enabled']:
+            return []
+        if area != 'antinuke':
+            return self.issues(guild, area, settings)
+        nuke = self.optional().get(area)
+        if nuke is None:
+            return ['AntiNuke indisponível. Confira a migration 009.']
+        try:
+            await nuke.validate_activation(guild, settings)
+        except SecurityError as error:
+            return [str(error)]
+        return []
+
     async def _validate(self, guild, current, changes):
         cogs = self.require_ready()
         role_changes = changes.get('cargos', {})
         if role_changes.get('enabled') is False or role_changes.get('observe') is True:
             nuke = self.bot.get_cog('AntiNuke')
             if nuke is not None and nuke.ready:
-                settings = await nuke.repo.settings(guild.id)
+                settings = {**await nuke.repo.settings(guild.id), **changes.get('antinuke', {})}
                 if settings['enabled'] and not settings['observe']:
                     raise SecurityError('Desative o AntiNuke ou coloque-o em observação antes de desligar a validação de cargos protegidos.')
         anti = cogs['antiraid']
@@ -79,21 +103,51 @@ class ProtectionConfiguration:
         if state['level'] and any(key not in {'enabled', 'observe', 'recovery_enabled'} for key in changes.get('antiraid', {})):
             raise SecurityError('Encerre o incidente antes de alterar limites, canais ou reconstrução.')
         anti_changes = changes.get('antiraid', {})
+        structural_changes = {'channel_delete_count', 'channel_create_count', 'destructive_window'}
+        if any(key in anti_changes and anti_changes[key] != current['antiraid'][key] for key in structural_changes):
+            nuke = self.optional().get('antinuke')
+            if nuke:
+                settings = {**await nuke.repo.settings(guild.id), **changes.get('antinuke', {})}
+                if settings['enabled'] and not settings['observe']:
+                    raise SecurityError('O AntiNuke está protegendo a estrutura. Ajuste /antinuke limits; os limites estruturais do AntiRaid são apenas fallback.')
         if any(key in anti_changes and anti_changes[key] != current['antiraid'][key]
                for key in ('quarantine_role_id', 'verification_channel_id')):
             if await anti.repo.active_quarantines(guild.id):
                 raise SecurityError('Libere as quarentenas pendentes antes de trocar o cargo ou a verificação.')
         for area, values in changes.items():
-            if area not in AREAS:
+            if area not in (*AREAS, *OPTIONAL_AREAS):
                 raise SecurityError('Área de proteção inválida.')
+            if area == 'antinuke':
+                nuke = self.optional().get(area)
+                if nuke is None:
+                    raise SecurityError('AntiNuke indisponível. Confira a migration 009 e reinicie.')
+                from antinuke.rules import validate as validate_antinuke
+                merged = {**current.get(area, await nuke.repo.settings(guild.id)), **values}
+                validate_antinuke(merged)
+                if merged['enabled']:
+                    await nuke.validate_activation(guild, merged,
+                        role_settings={**current['cargos'], **changes.get('cargos', {})})
+                continue
             merged = {**current[area], **values}
             if area == 'mensagens':
                 validate_settings(values)
             elif area == 'antiraid':
                 validate(merged)
+                shared = {'pause_invites', 'restrict_messages', 'restrict_mentions', 'slowmode', 'slowmode_seconds', 'lockdown_channels'}
+                if set(values) & shared:
+                    nuke = self.optional().get('antinuke')
+                    if nuke:
+                        nuke_settings = {**await nuke.repo.settings(guild.id), **changes.get('antinuke', {})}
+                        if nuke_settings['enabled'] and not nuke_settings['observe'] and nuke_settings['lockdown']:
+                            anti.service.validate_lockdown(guild, merged)
                 if values and set(values) <= {'recovery_enabled', 'recovery_quiet_seconds', 'recovery_require_structure'}:
                     # Recovery creates its operational resources; quarantine setup belongs to protection activation.
                     if values.get('recovery_enabled') is True:
+                        nuke = self.optional().get('antinuke')
+                        if nuke:
+                            nuke_settings = {**await nuke.repo.settings(guild.id), **changes.get('antinuke', {})}
+                            if nuke_settings['enabled'] and not nuke_settings['observe']:
+                                raise SecurityError('O AntiNuke suspende o reset automático por template. Use recuperação por backup ou reset manual confirmado; não é preciso autorizar o automático.')
                         await anti.recovery.plan(guild, merged, [], members=False)
                     continue
             elif set(values) - {'enabled', 'observe', 'log_channel_id', 'log_channels', 'mass_threshold', 'block_admin_activation'}:
@@ -125,15 +179,17 @@ class ProtectionConfiguration:
                         await connection.execute(f'UPDATE security_settings SET {key}=$2{cast},updated_at=now() WHERE guild_id=$1',
                             guild.id, json.dumps(value) if key == 'log_channels' else value)
                 else:
-                    table = {'mensagens': 'automod_settings', 'antiraid': 'antiraid_settings'}[area]
+                    table = {'mensagens': 'automod_settings', 'antiraid': 'antiraid_settings', 'antinuke': 'antinuke_settings'}[area]
                     await connection.execute(f'INSERT INTO {table}(guild_id,settings) VALUES($1,$2::jsonb) '
                         f'ON CONFLICT(guild_id) DO UPDATE SET settings={table}.settings || EXCLUDED.settings,updated_at=now()',
                         guild.id, json.dumps(values))
             await cogs['cargos'].repo.log(connection, guild.id, actor.id, 'protection_config',
-                details={'before': {area: {key: current[area].get(key) for key in values} for area, values in changes.items()},
+                details={'before': {area: {key: current.get(area, {}).get(key) for key in values} for area, values in changes.items()},
                          'after': changes, 'result': 'success'})
         for area in ('mensagens', 'antiraid'):
             cogs[area].repo.cache.pop(guild.id, None)
+        for cog in self.optional().values():
+            cog.repo.cache.pop(guild.id, None)
         cogs['antiraid'].service.configs[guild.id] = {**current['antiraid'], **changes.get('antiraid', {})}
         self.bot.security_log_channels[guild.id] = changes.get('cargos', {}).get('log_channel_id', current['cargos']['log_channel_id'])
         remember_routes(self.bot, guild.id, changes.get('cargos', {}).get('log_channels', current['cargos'].get('log_channels', {})))
@@ -173,10 +229,11 @@ class ProtectionConfiguration:
                     anti.service.detectors.pop(guild.id, None)
 
     async def set_mode(self, guild, actor, mode, area='todos'):
-        if mode not in {'desligado', 'observar', 'proteger'} or area not in (*AREAS, 'todos'):
+        if mode not in {'desligado', 'observar', 'proteger'} or area not in (*AREAS, *OPTIONAL_AREAS, 'todos'):
             raise SecurityError('Modo ou área inválidos.')
         values = dict(enabled=mode != 'desligado', observe=mode == 'observar')
-        await self.update(guild, actor, {name: dict(values) for name in (AREAS if area == 'todos' else [area])}, mode_change=True)
+        selected = (*AREAS, *self.optional()) if area == 'todos' else [area]
+        await self.update(guild, actor, {name: dict(values) for name in selected}, mode_change=True)
 
     async def setup(self, guild, actor, *, logs, verification, quarantine, lockdown):
         current = await self.read(guild.id)
@@ -200,7 +257,7 @@ class ProtectionConfiguration:
         return await database.pool.fetch("SELECT * FROM ("
             "SELECT 'segurança' AS source,id,action,created_at,details FROM security_logs "
             "WHERE guild_id=$1 AND ($2::bigint IS NULL OR target_id=$2 OR executor_id=$2) "
-            "AND ($3='todos' OR (action NOT LIKE 'antiraid_%' AND action NOT LIKE 'automod_%')) "
+            "AND ($3='todos' OR (action NOT LIKE 'antiraid_%' AND action NOT LIKE 'automod_%' AND action NOT LIKE 'antinuke_%')) "
             "UNION ALL SELECT 'mensagens',id,action,created_at,jsonb_build_object('category',category,'observed',observed) "
             "FROM automod_incidents WHERE guild_id=$1 AND ($2::bigint IS NULL OR user_id=$2) AND $3='todos' "
             "UNION ALL SELECT 'raid',id,'incidente',started_at,jsonb_build_object('level',peak_level,'observed',observed) "
