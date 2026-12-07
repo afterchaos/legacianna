@@ -289,3 +289,10 @@ class MassProtectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((restored, revoked, skipped), (0, 0, 0))
         self.target.add_roles.assert_not_awaited()
         self.target.remove_roles.assert_not_awaited()
+
+    async def test_observation_logs_mass_changes_without_stripping_or_rollback(self):
+        self.repo.config['observe'] = True
+        await self.deliver(added=self.roles[:5])
+        self.actor.remove_roles.assert_not_awaited()
+        self.target.remove_roles.assert_not_awaited()
+        self.assertTrue(any(action == 'role_changes_observed' for _, _, action, _ in self.repo.logs))

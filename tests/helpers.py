@@ -73,7 +73,7 @@ class MemoryRepository(Repository):
     async def fetchrow(self, sql, *args):
         if sql.startswith('SELECT s.enabled'):
             permission = self.authorizations.get((args[1], args[2]), {})
-            return dict(enabled=self.config['enabled'], log_channel_id=self.config['log_channel_id'],
+            return dict(enabled=self.config['enabled'], observe=self.config.get('observe', False), log_channel_id=self.config['log_channel_id'],
                         is_protected=args[2] in self.protections,
                         can_grant=permission.get('can_grant', False), can_revoke=permission.get('can_revoke', False))
         if 'FROM role_permissions' in sql:

@@ -1,13 +1,14 @@
 # Proteção do servidor
 
+Interface atual: [Central de segurança](SEGURANCA.md). Aplique a migration 007 e use `/seguranca configurar`, `/seguranca painel` e `/seguranca modo`. Os modos administrativos agora incluem somente observação.
+
 ## Configurar
 
 1. Deixe o cargo do bot acima dos administradores que ele deverá conter.
 2. Dê ao bot **Gerenciar cargos** e **Ver registro de auditoria**.
    Para reverter timeouts em massa, dê também **Moderar membros**.
-3. Reinicie pelo `main.py`. Como proprietário, execute `+sincronizar` para remover
-   os comandos antigos deste servidor e registrar `/painel` e `/automod`.
-4. Abra `/painel`, escolha **Configurações** no menu, defina o canal de avisos e confira o limite.
+3. Aplique a migration 007 e reinicie pelo `main.py`. Como proprietário, execute `+sincronizar` para substituir os comandos antigos pelo grupo `/seguranca` neste servidor.
+4. Abra `/seguranca painel`, escolha **Configurações** no menu, defina o canal de avisos e confira o limite.
 5. Volte a **Visão geral** pelo menu e clique em **Ligar proteção**, se estiver desligada.
 
 A devolução automática vale somente para cargos protegidos seguros removidos sem
@@ -42,7 +43,7 @@ pela proteção individual dos cargos cadastrados, com verificação de autoriza
 
 ## Timeouts e canais em massa
 
-A proteção do `/painel` agora inclui timeouts aplicados a vários membros e exclusão
+A proteção do `/seguranca painel` agora inclui timeouts aplicados a vários membros e exclusão
 de vários canais. Usa o mesmo `mass_threshold` salvo, padrão de **5 ações em 15
 segundos**, com contagens separadas para cargos, timeouts e canais. Para timeouts,
 conta membros distintos por responsável; alterar várias vezes o timeout de um único
@@ -72,7 +73,7 @@ canais procura impedir a continuação do ataque retirando os poderes do respons
 Ela reage depois que as primeiras ações já aconteceram; não bloqueia previamente
 uma chamada feita por outro administrador ao Discord.
 
-Para usar, reinicie o bot, abra `/painel`, configure o canal de avisos e ligue a
+Para usar, reinicie o bot, abra `/seguranca painel`, configure o canal de avisos e ligue a
 proteção. Se já estiver ligada, os detectores novos passam a funcionar após reiniciar.
 O limite salvo é mantido. Não há novos comandos nem migration SQL. Intents de
 membros e as permissões já usadas pelo Módulo 01 continuam necessários.
@@ -114,7 +115,7 @@ e tenta retirar esse poder novamente.
 
 ## Punir ativação de Administrador
 
-Em `/painel → Configurações`, escolha **Ativar punição por ativar Admin**.
+Em `/seguranca painel → Configurações`, escolha **Ativar punição por ativar Admin**.
 A opção começa desligada e depende da proteção geral estar ligada.
 
 Ao confirmar na auditoria que alguém habilitou **Administrador** em qualquer cargo,
@@ -134,7 +135,7 @@ e reinicie o bot. A migration adiciona a configuração desligada sem alterar os
 
 ## Cadastrar cargos protegidos
 
-1. Abra `/painel` → **Cargos protegidos**.
+1. Abra `/seguranca painel` → **Cargos protegidos**.
 2. Em **Escolher cargo**, selecione o cargo e clique em **Proteger cargo**.
 3. Em **Permissão**, escolha a pessoa e marque **Permitido dar e tirar**.
 4. Para retirar essa permissão, escolha a mesma pessoa e marque **Bloqueado dar e tirar**.

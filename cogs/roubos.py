@@ -261,7 +261,7 @@ class RegistrosRoblox(commands.Cog):
         try:
             await self.processar_lote()
         except (aiohttp.ClientError, asyncio.TimeoutError, discord.HTTPException, ValueError) as erro:
-            mensagem = str(erro)
+            mensagem = f'{type(erro).__name__}: {str(erro) or "Tempo de resposta esgotado ou conexão interrompida"}'
             if mensagem != self.ultimo_erro:
                 LOGGER.warning("Falha na integração da fila %s: %s", self.fila, mensagem)
             self.ultimo_erro = mensagem

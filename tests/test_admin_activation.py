@@ -54,6 +54,14 @@ class AdminActivationTests(unittest.IsolatedAsyncioTestCase):
         self.after.edit.assert_awaited_once()
         self.assertFalse(self.after.edit.await_args.kwargs['permissions'].administrator)
 
+    async def test_observation_records_admin_activation_without_reversal(self):
+        self.repo.config['observe'] = True
+        await self.change()
+        self.actor.remove_roles.assert_not_awaited()
+        self.after.edit.assert_not_awaited()
+        self.assertTrue(any(action == 'admin_activation_blocked' and details['details']['result'] == 'observed_only'
+                            for _, _, action, details in self.repo.logs))
+
     async def test_option_disabled_by_default_and_can_disable_penalty(self):
         self.assertFalse(self.fixture.repo.__class__().config['block_admin_activation'])
         self.repo.config['block_admin_activation'] = False

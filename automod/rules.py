@@ -11,12 +11,12 @@ from urllib.parse import urlsplit
 from automod.matching import vocabulary
 
 DEFAULTS = dict(enabled=False, observe=True, ai_enabled=False, log_channel_id=None,
-    flood_count=7, window_seconds=10, repeat_count=3, mention_count=6,
+    flood_count=7, window_seconds=10, repeat_count=3, mention_count=6, broadcast_count=3,
     emoji_count=20, link_count=4, repeated_chars=20, second_minutes=5,
     third_minutes=30, severe_minutes=30, history_days=30,
     words=[], domains=[], invites=[], channels=[], roles=[], users=[])
 LIMITS = dict(flood_count=(2, 100), window_seconds=(2, 120), repeat_count=(2, 30),
-    mention_count=(1, 100), emoji_count=(1, 200), link_count=(1, 50),
+    mention_count=(1, 100), broadcast_count=(2, 20), emoji_count=(1, 200), link_count=(1, 50),
     repeated_chars=(5, 200), second_minutes=(1, 40320), third_minutes=(1, 40320),
     severe_minutes=(1, 40320), history_days=(1, 365))
 HOMOGLYPHS = str.maketrans('аесорхуіјѕΑΒΕΖΗΙΚΜΝΟΡΤΥΧ', 'aecopxyijsABEZHIKMNOPTYX')
@@ -199,13 +199,54 @@ def suspicious(text: str) -> bool:
     return bool(re.search(r'\b(?:matar|mato|morrer|ameac\w*|sexual|sexo|nudes|porn\w*|conta|robux|nitro|golpe)\b', normalize(text).translate(LEET)))
 
 
+def broadcasts(text, actual=None):
+    return bool(re.search(r'(?<![\\\w])@(?:everyone|here)\b', text)) if actual is None else bool(actual)
+
+
+class MentionTracker:
+    def __init__(self, capacity=2000):
+        self.entries = OrderedDict()
+        self.capacity = capacity
+
+    def check(self, guild_id, user_id, message_id, text, *, count=3, window=10,
+              mention_count=6, actual=None, now=None, channel_id=None, edited=False):
+        now = monotonic() if now is None else now
+        key = (guild_id, user_id)
+        records = self.entries.pop(key, deque(maxlen=100))
+        while records and now - records[0][0] > window:
+            records.popleft()
+        broadcast = broadcasts(text, actual)
+        units = len(re.findall(r'<@!?\d+>|<@&\d+>', text))
+        if broadcast:
+            units += max(1, len(re.findall(r'@everyone|@here', text)))
+        existing = next((row for row in records if row[1] == message_id), None)
+        if existing and edited:
+            records.remove(existing)
+        if (broadcast or units >= mention_count) and (not existing or edited):
+            records.append((existing[0] if existing else now, message_id, channel_id, broadcast))
+        if records:
+            self.entries[key] = records
+        while len(self.entries) > self.capacity:
+            self.entries.popitem(last=False)
+        if units >= mention_count:
+            return Finding('spam', 'light', 'Menções excessivas')
+        if sum(row[3] for row in records) >= count:
+            return Finding('spam', 'light', 'Menções globais repetidas')
+        return None
+
+
 class SpamTracker:
     def __init__(self, capacity=10000):
         self.entries = OrderedDict()
         self.capacity = capacity
+        self.mentions = MentionTracker(capacity=capacity)
 
-    def check(self, guild_id, user_id, message_id, text, settings, *, edited=False, now=None, channel_id=None, media_count=0):
+    def check(self, guild_id, user_id, message_id, text, settings, *, edited=False, now=None, channel_id=None, media_count=0, mention_everyone=None):
         now = monotonic() if now is None else now
+        mention = self.mentions.check(guild_id, user_id, message_id, text,
+            count=settings.get('broadcast_count', 3), window=settings['window_seconds'],
+            mention_count=settings['mention_count'], actual=mention_everyone, now=now,
+            channel_id=channel_id, edited=edited)
         key = (guild_id, user_id)
         records = self.entries.pop(key, deque(maxlen=100))
         while records and now - records[0][0] > settings['window_seconds']:
@@ -226,14 +267,15 @@ class SpamTracker:
         checks = [
             (not edited and len(records) >= settings['flood_count'], 'Flood de mensagens'),
             (not edited and bool(fingerprint) and sum(item[2] == digest for item in records) >= settings['repeat_count'], 'Mensagens repetidas'),
-            (len(re.findall(r'<@!?\d+>|<@&\d+>|@everyone|@here', text)) >= settings['mention_count'], 'Menções excessivas'),
             (len(re.findall(r'<a?:\w+:\d+>|[\U0001F000-\U0001FAFF\u2600-\u27BF]', text)) >= settings['emoji_count'], 'Emojis excessivos'),
             (link_units > 0 and max(link_units, sum(item[4] for item in records)) >= settings['link_count'], 'Spam de links'),
             (bool(re.search(r'(.)\1{' + str(settings['repeated_chars'] - 1) + r',}', fingerprint)), 'Caracteres repetidos'),
         ]
-        return next((Finding('spam', 'light', reason) for match, reason in checks if match), None)
+        return mention or next((Finding('spam', 'light', reason) for match, reason in checks if match), None)
 
     def cleanup_targets(self, guild_id, user_id, message_id, reason):
+        if reason == 'Menções globais repetidas':
+            return [(row[2], row[1]) for row in self.mentions.entries.get((guild_id, user_id), ()) if row[3]]
         records = self.entries.get((guild_id, user_id), ())
         if reason == 'Flood de mensagens':
             return [(record[3], record[1]) for record in records]

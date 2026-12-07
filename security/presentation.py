@@ -5,6 +5,9 @@ import discord
 
 PAGE_SIZE = 10
 ACTIONS = {
+    'protection_config': 'Configuração da central de segurança',
+    'managed_bot_power_containment': 'Poderes de bot gerenciado retirados',
+    'antiraid_attacker_containment': 'Contenção de atacante • AntiRaid',
     'mass_action_observed': 'Timeout ou exclusão de canal observado',
     'mass_action_unidentified': 'Timeout ou canal excluído sem autoria identificada',
     'mass_action_attack': 'Timeouts ou canais excluídos em massa',

@@ -47,8 +47,8 @@ class AlertGroup:
         fields = [('Eventos reunidos', str(self.count), True),
                   ('Resumo', '\n'.join(f'{name} · {count}' for name, count in self.actions.items()), False)]
         fields.extend((name, '\n\n'.join(values)[:1024], False) for name, values in self.fields.items())
-        return embed('Role Guard • resumo de alterações',
-                     'Alterações próximas foram reunidas neste aviso. Os detalhes de cada evento estão em `/painel → Histórico de segurança`.',
+        return embed('Segurança • resumo de alterações',
+                     'Alterações próximas foram reunidas neste aviso. Os detalhes de cada evento estão em `/seguranca historico`.',
                      critical=self.critical, fields=fields,
                      footer='Cidade Legacy • Aviso atualizado durante a sequência de alterações')
 
@@ -90,6 +90,9 @@ class Audit:
     def notify(self, guild_id: int, channel_id: int | None, action: str, details: str,
                *, critical: bool = False, fields: list[tuple[str, str, bool]] | None = None,
                group_key: str | None = None, observed_at: datetime | None = None) -> None:
+        from protection.common.coordination import correlation
+        if correlation.get():
+            group_key = 'containment:' + correlation.get()
         if channel_id and group_key:
             observed = (observed_at or discord.utils.utcnow()).timestamp()
             key = (guild_id, channel_id, group_key)

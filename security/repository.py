@@ -7,6 +7,7 @@ from typing import AsyncIterator
 
 import asyncpg
 import database
+from protection.common.coordination import correlation
 from security.policy import SecurityError, snowflake
 
 class Repository:
@@ -24,7 +25,7 @@ class Repository:
     async def settings(self, c: asyncpg.Connection, guild_id: int) -> dict:
         row = await c.fetchrow('SELECT * FROM security_settings WHERE guild_id=$1', guild_id)
         return dict(row) if row else dict(enabled=False, block_admin_activation=False,
-            log_channel_id=None, mass_threshold=5)
+            log_channel_id=None, mass_threshold=5, observe=False)
 
     async def protected(self, c, guild_id: int, role_id: int):
         return await c.fetchrow('SELECT * FROM protected_roles WHERE guild_id=$1 AND role_id=$2',
@@ -38,7 +39,7 @@ class Repository:
 
     async def protected_decision(self, c, guild_id: int, user_id: int, role_id: int):
         return await c.fetchrow(
-            'SELECT s.enabled,s.log_channel_id,(p.role_id IS NOT NULL) AS is_protected,'
+            'SELECT s.enabled,s.observe,s.log_channel_id,(p.role_id IS NOT NULL) AS is_protected,'
             'COALESCE(r.can_grant,false) AS can_grant,COALESCE(r.can_revoke,false) AS can_revoke '
             'FROM security_settings AS s '
             'LEFT JOIN protected_roles AS p ON p.guild_id=s.guild_id AND p.role_id=$3 '
@@ -48,7 +49,7 @@ class Repository:
     async def log(self, c, guild_id: int, actor_id: int | None, action: str,
                   *, target_id: int | None = None, role_id: int | None = None,
                   details: dict | None = None) -> int:
-        data = {'correlation_id': uuid.uuid4().hex, **(details or {})}
+        data = {'correlation_id': correlation.get() or uuid.uuid4().hex, **(details or {})}
         return await c.fetchval('INSERT INTO security_logs '
                         '(guild_id,executor_id,target_id,role_id,action,details) '
                         'VALUES ($1,$2,$3,$4,$5,$6::jsonb) RETURNING id', guild_id,
@@ -59,9 +60,9 @@ class Repository:
             return False
         async with database.pool.acquire(timeout=10) as c:
             # Historical request/approval columns are no longer startup dependencies.
-            return bool(await c.fetchval("""SELECT count(*)=27 FROM information_schema.columns
+            return bool(await c.fetchval("""SELECT count(*)=28 FROM information_schema.columns
                 WHERE table_schema='public' AND
-                ((table_name='security_settings' AND column_name IN ('guild_id','enabled','log_channel_id','mass_threshold','block_admin_activation','updated_at'))
+                ((table_name='security_settings' AND column_name IN ('guild_id','enabled','observe','log_channel_id','mass_threshold','block_admin_activation','updated_at'))
                 OR (table_name='protected_roles' AND column_name IN ('guild_id','role_id','requires_approval','added_by'))
                 OR (table_name='role_permissions' AND column_name IN ('guild_id','user_id','role_id','can_grant','can_revoke'))
                 OR (table_name='trusted_users' AND column_name IN ('guild_id','user_id','trust_level','added_by'))

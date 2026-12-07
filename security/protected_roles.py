@@ -56,8 +56,8 @@ class ProtectedRoleGuard:
                     'protected_role_authorized' if allowed else 'protected_role_blocked', target_id=member.id, role_id=role.id,
                     details={'grant': grant, 'audit_id': entry.id,
                              'audit_candidates': list(getattr(entry, 'candidate_ids', (entry.id,))),
-                             'result': 'authorized' if allowed else 'stale' if stale else 'containment_pending'})
-                if allowed or stale:
+                             'result': 'observed_only' if decision.get('observe', False) else 'authorized' if allowed else 'stale' if stale else 'containment_pending'})
+                if allowed or stale or decision.get('observe', False):
                     completed.append(key)
                 else:
                     plans.append((role, grant, entry, state[0], key))
@@ -109,7 +109,7 @@ class ProtectedRoleGuard:
         current, fresh_role = await asyncio.gather(self.service.fresh(guild, member.id), self.service.roles(guild, role.id))
         async with self.repo.transaction(guild.id) as c:
             settings = await self.repo.protected_decision(c, guild.id, actor_id, role.id)
-            if not settings or not settings['enabled'] or not settings['is_protected']:
+            if not settings or not settings['enabled'] or settings.get('observe', False) or not settings['is_protected']:
                 return
             if settings['can_grant' if grant else 'can_revoke']:
                 self.guard.bounded(self.states, (guild.id, member.id, role.id), (grant, observed.timestamp()))

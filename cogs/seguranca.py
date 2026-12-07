@@ -1,0 +1,219 @@
+import logging
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from protection.common.interactions import acknowledge, respond
+from cogs.ui.security.panels import SecurityPanel, SetupWizard, LABELS
+from protection.configuration import ProtectionConfiguration, mode_label
+from protection import VERSION
+from security.policy import SecurityError, is_security_owner, owner
+
+log = logging.getLogger('legacianna.protection')
+
+
+def options(items):
+    return [app_commands.Choice(name=label, value=value) for value, label in items]
+
+
+@app_commands.guild_only()
+class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Central de mensagens, AntiRaid e proteção administrativa'):
+    def __init__(self, bot):
+        self.bot = bot
+        self.configuration = ProtectionConfiguration(bot)
+
+    async def interaction_check(self, interaction):
+        if not await acknowledge(interaction):
+            return False
+        if not interaction.guild:
+            raise SecurityError('Use esta central dentro do servidor.')
+        if is_security_owner(interaction.guild, interaction.user.id) or interaction.user.guild_permissions.administrator:
+            return True
+        anti = self.bot.get_cog('AntiRaid')
+        if anti and anti.ready and await anti.repo.authorize(interaction.guild, interaction.user.id):
+            return True
+        raise SecurityError('Central disponível à administração e pessoas de confiança do Security.')
+
+    async def cog_app_command_error(self, interaction, error):
+        original = getattr(error, 'original', error)
+        log.warning('protection_command_failed guild=%s type=%s', interaction.guild_id, type(original).__name__)
+        await respond(interaction, str(original) if isinstance(original, (SecurityError, ValueError)) else
+            'Operação incompleta. Confira banco, permissões e hierarquia no status.', error=True)
+
+    async def anti_access(self, interaction, *, read_only=False):
+        from cogs.antiraid import authorize
+        anti = self.bot.get_cog('AntiRaid')
+        if anti is None:
+            raise SecurityError('AntiRaid indisponível.')
+        await authorize(anti, interaction)
+        if not read_only and await anti.recovery.busy(interaction.guild.id):
+            raise SecurityError('Conclua ou cancele a reconstrução antes desta operação.')
+        return anti
+
+    async def open_setup(self, interaction):
+        owner(interaction.guild, interaction.user.id)
+        if not await acknowledge(interaction):
+            return
+        settings = await self.configuration.read(interaction.guild.id)
+        view = SetupWizard(self, interaction.user.id, settings)
+        await interaction.followup.send(view.summary(), view=view, ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name='configurar', description='Escolher canais, cargo de quarentena e canais de lockdown')
+    async def setup_panel(self, interaction: discord.Interaction):
+        await self.open_setup(interaction)
+
+    @app_commands.command(name='painel', description='Abrir a central de mensagens, AntiRaid, cargos e reconstrução')
+    async def panel(self, interaction: discord.Interaction):
+        owner(interaction.guild, interaction.user.id)
+        settings = await self.configuration.read(interaction.guild.id)
+        view = SecurityPanel(self, interaction.user.id)
+        await interaction.followup.send(embed=view.card(interaction.guild, settings), view=view,
+            ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name='status', description='Mostrar modos, configuração incompleta, filas e incidente atual')
+    async def status(self, interaction: discord.Interaction):
+        cogs = self.configuration.components()
+        if any(cog is None or not cog.ready for cog in cogs.values()):
+            text = '\n'.join(f'{LABELS[area]}: {"Disponível" if cog and cog.ready else "Indisponível"}' for area, cog in cogs.items())
+            await respond(interaction, text + '\nConfira o banco e as migrations 001 a 007 e reinicie o bot.')
+            return
+        settings = await self.configuration.read(interaction.guild.id)
+        lines = [f'Servidor: **{interaction.guild.name}** (`{interaction.guild.id}`) • versão `{VERSION}`']
+        for area, value in settings.items():
+            issues = self.configuration.issues(interaction.guild, area, value)
+            lines.append(f'**{LABELS[area]}:** {mode_label(value, issues=issues)}')
+            lines.extend(f'• {issue}' for issue in issues)
+        anti, auto = cogs['antiraid'], cogs['mensagens']
+        state = await anti.repo.state(interaction.guild.id)
+        lines.append(f'Incidente: {state["incident_id"] or "nenhum"} • nível {state["level"]}')
+        lines.append(f'Filas da instância: mensagens {auto.queue.qsize()}/{auto.queue.maxsize} • punições {auto.action_queue.qsize()}/{auto.action_queue.maxsize} • AntiRaid {anti.queue.qsize()}/{anti.queue.maxsize}')
+        lines.append('Urgência: ' + ' • '.join(f'{lane} {queue.qsize()}/{queue.maxsize}' for lane, queue in anti.urgent.queues.items()))
+        cleaner = auto.cleaner
+        lines.append(f'Limpeza: {len(cleaner.futures) + cleaner.deferred_count}/{cleaner.capacity} pendências')
+        lines.append(f'Reconstrução: {"autorizada" if settings["antiraid"]["recovery_enabled"] else "não autorizada"} • banco {"disponível" if anti.recovery.ready else "indisponível"}')
+        if anti.recovery.ready:
+            job = await anti.recovery.repo.latest(interaction.guild.id)
+            if job:
+                lines.append(f'Reconstrução #{job["id"]}: {job["status"]} • {job["error"] or "sem falha registrada"}')
+        await respond(interaction, '\n'.join(lines), title='Estado da proteção')
+
+    @app_commands.command(name='modo', description='Escolher desligado, somente observar ou proteger; não autoriza reset')
+    @app_commands.choices(modo=options([('desligado', 'Desligado'), ('observar', 'Somente observar'), ('proteger', 'Proteger')]),
+                          area=options([('todos', 'Todos os módulos'), ('mensagens', 'Mensagens'), ('antiraid', 'AntiRaid'), ('cargos', 'Cargos')]))
+    async def mode(self, interaction: discord.Interaction, modo: str, area: str = 'todos'):
+        await self.configuration.set_mode(interaction.guild, interaction.user, modo, area)
+        await respond(interaction, f'Modo salvo: {modo} • {area}. A autorização de reconstrução foi preservada.\n'
+            'Quarentenas existentes continuam sujeitas à revisão. Consulte /seguranca status.')
+
+    @app_commands.command(name='historico', description='Consultar registros de segurança, mensagens ou incidentes de raid')
+    @app_commands.choices(origem=options([('todos', 'Todos os registros'), ('mensagens', 'Infrações de mensagens'), ('antiraid', 'Incidentes de raid'), ('cargos', 'Proteção administrativa')]))
+    async def history(self, interaction: discord.Interaction, origem: str = 'todos', membro: discord.Member | None = None):
+        if origem == 'mensagens':
+            if membro is None:
+                raise SecurityError('Selecione um membro para consultar e reverter infrações de mensagens.')
+            auto = self.bot.get_cog('Automod')
+            from cogs.automod import authorize
+            if await authorize(auto, interaction):
+                await auto.history.callback(auto, interaction, membro)
+            return
+        if origem == 'antiraid':
+            anti = await self.anti_access(interaction, read_only=True)
+            await anti.history.callback(anti, interaction)
+            return
+        owner(interaction.guild, interaction.user.id)
+        rows = await self.configuration.history(interaction.guild.id, user_id=membro.id if membro else None,
+                                                source=origem)
+        from antiraid.repository import decoded
+        from security.presentation import ACTIONS
+        from automod.service import ACTIONS as MESSAGE_ACTIONS
+        lines = []
+        for row in rows:
+            details = decoded(row['details']) or {}
+            correlation_id = details.get('correlation_id')
+            label = MESSAGE_ACTIONS.get(row['action'], row['action']) if row['source'] == 'mensagens' else ACTIONS.get(row['action'], row['action'])
+            lines.append(f'{row["source"]} #{row["id"]} • {label} • {discord.utils.format_dt(row["created_at"])}'
+                         + (f' • grupo {correlation_id[:8]}' if correlation_id else ''))
+        await respond(interaction, '\n'.join(lines) or 'Nenhum registro encontrado.')
+
+    @app_commands.command(name='emergencia', description='Aplicar ou encerrar lockdown; confira o resultado no status')
+    @app_commands.choices(acao=options([('conter', 'Aplicar lockdown'), ('encerrar', 'Encerrar lockdown')]))
+    async def emergency(self, interaction: discord.Interaction, acao: str):
+        if acao not in {'conter', 'encerrar'}:
+            raise SecurityError('Ação de emergência inválida.')
+        anti = await self.anti_access(interaction)
+        callback = anti.lockdown if acao == 'conter' else anti.unlock
+        await callback.callback(anti, interaction)
+
+    @app_commands.command(name='quarentena', description='Restringir ou liberar um membro após revisão')
+    @app_commands.choices(acao=options([('restringir', 'Restringir membro'), ('liberar', 'Liberar após revisão')]))
+    async def quarantine(self, interaction: discord.Interaction, membro: discord.Member, acao: str):
+        if acao not in {'restringir', 'liberar'}:
+            raise SecurityError('Ação de quarentena inválida.')
+        anti = await self.anti_access(interaction)
+        callback = anti.quarantine if acao == 'restringir' else anti.release
+        await callback.callback(anti, interaction, membro)
+
+    @app_commands.command(name='recuperacao', description='Prévia e estado do reset; autorizar é separado de ativar a proteção')
+    @app_commands.choices(acao=options([('preview', 'Prévia sem alterações'), ('status', 'Estado'), ('retry', 'Retomar'),
+        ('cancel', 'Cancelar próximas etapas'), ('autorizar', 'Autorizar reset automático após raid estrutural'), ('desautorizar', 'Desautorizar reset automático')]))
+    @app_commands.describe(confirmar='Autorizar permite apagar canais e mensagens para reconstruir o template')
+    async def recovery(self, interaction: discord.Interaction, acao: str = 'status', confirmar: bool = False):
+        anti = await self.anti_access(interaction, read_only=True)
+        if acao in {'autorizar', 'desautorizar'}:
+            owner(interaction.guild, interaction.user.id)
+            if acao == 'autorizar':
+                if not confirmar:
+                    raise SecurityError('Faça a prévia. Para autorizar o reset, repita com confirmar: True. Mensagens apagadas não são recuperáveis.')
+                settings = await anti.repo.settings(interaction.guild.id)
+                await anti.recovery.plan(interaction.guild, settings, [], members=False)
+            await self.configuration.update(interaction.guild, interaction.user,
+                {'antiraid': {'recovery_enabled': acao == 'autorizar'}})
+            await respond(interaction, 'Reset automático autorizado para incidentes elegíveis.' if acao == 'autorizar' else 'Reset automático desautorizado.')
+            return
+        if acao == 'status' and anti.recovery.ready:
+            job = await anti.recovery.repo.latest(interaction.guild.id)
+            if job:
+                labels = {'waiting': 'Aguardando contenção e estabilidade', 'running': 'Reconstruindo',
+                          'paused': 'Pausada para revisão', 'completed': 'Concluída', 'cancelled': 'Cancelada'}
+                progress = await anti.recovery.repo.progress(job['id'])
+                await respond(interaction, f'Reconstrução #{job["id"]}: {labels.get(job["status"], job["status"])}\n'
+                    f'Cargos criados: {progress["roles"]} • canais criados: {progress["channels"]}\n'
+                    f'Exclusões concluídas: {progress["deleted"]} • etapas pendentes: {progress["pending"]} • falhas: {progress["failed"]}\n'
+                    f'{job["error"] or "Sem falha registrada."}')
+                return
+        await anti.recovery_panel.callback(anti, interaction, acao)
+
+    @app_commands.command(name='filtro', description='Importar palavras proibidas de arquivo ou abrir filtros e exceções')
+    async def filter(self, interaction: discord.Interaction, arquivo: discord.Attachment | None = None):
+        owner(interaction.guild, interaction.user.id)
+        self.configuration.require_ready()
+        auto = self.bot.get_cog('Automod')
+        if arquivo is not None:
+            await auto.filter_panel.callback(auto, interaction, arquivo)
+        else:
+            from cogs.ui.security.lists import FilterPanel
+            settings = await self.configuration.read(interaction.guild.id)
+            await interaction.followup.send('Filtros e exceções de links.', ephemeral=True,
+                view=FilterPanel(self, interaction.user.id, settings['mensagens']))
+
+    @app_commands.command(name='teste', description='Simular mensagens ou detecção de raid sem punir ou registrar infrações')
+    @app_commands.choices(area=options([('mensagens', 'Mensagem'), ('antiraid', 'Detecção de raid')]))
+    async def test(self, interaction: discord.Interaction, area: str, texto: app_commands.Range[str, 1, 2000] | None = None):
+        if area == 'antiraid':
+            anti = await self.anti_access(interaction, read_only=True)
+            await anti.test.callback(anti, interaction)
+        else:
+            owner(interaction.guild, interaction.user.id)
+            if texto is None:
+                raise SecurityError('Informe o texto para simular uma mensagem.')
+            auto = self.bot.get_cog('Automod')
+            await auto.test.callback(auto, interaction, texto)
+
+
+async def setup(bot):
+    await bot.add_cog(Seguranca(bot))
+    # Services remain loaded; only the obsolete public entry points are retired.
+    for name in ('painel', 'automod', 'antiraid'):
+        bot.tree.remove_command(name)

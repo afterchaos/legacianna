@@ -89,7 +89,7 @@ class MassRoleProtection:
             if not fresh:
                 return
             active = self.incidents.get(key, 0) > time.monotonic()
-            attack = len(recent) >= settings['mass_threshold'] or active
+            attack = (len(recent) >= settings['mass_threshold'] or active) and not settings.get('observe', False)
             stale = (discord.utils.utcnow() - observed).total_seconds() > MAX_AGE
             if not attack or stale:
                 await self.repo.log(c, guild.id, actor_id, 'role_changes_observed',
@@ -136,8 +136,16 @@ class MassRoleProtection:
 
     async def strip_powers(self, guild, actor_id, audit_id, *, protected_action=None, observed=None,
                            verified=None, admin_activation=False, power_mask=POWER_MASK):
+        from protection.common.coordination import coordinator
+        async with coordinator(self.service.bot).actor(guild.id, actor_id):
+            return await self._strip_powers(guild, actor_id, audit_id, protected_action=protected_action,
+                observed=observed, verified=verified, admin_activation=admin_activation, power_mask=power_mask)
+
+    async def _strip_powers(self, guild, actor_id, audit_id, *, protected_action=None, observed=None,
+                            verified=None, admin_activation=False, power_mask=POWER_MASK):
         removed, failed = [], []
-        if is_security_owner(guild, actor_id) or actor_id == self.service.bot.user.id:
+        from protection.common.actions import exempt
+        if exempt(guild, actor_id, self.service.bot.user.id, source='roles'):
             return removed, failed
         actor, roles = await asyncio.gather(self.service.fresh(guild, actor_id), guild.fetch_roles())
         ids = {role.id for role in actor.roles}
@@ -145,25 +153,39 @@ class MassRoleProtection:
         reason = (f'Legacy admin activation #{audit_id}' if admin_activation else
                   f'Legacy protected penalty #{audit_id}' if protected_action else f'Legacy anti-mass #{audit_id}')
         for role in dangerous:
+            dedicated = (getattr(actor, 'bot', False) and role.managed and
+                         getattr(getattr(role, 'tags', None), 'bot_id', None) == actor_id)
+            if dedicated:
+                try:
+                    done = await self.neutralize_bot_role(guild, actor, role, audit_id, reason,
+                        power_mask=power_mask, protected_action=protected_action,
+                        observed=observed, admin_activation=admin_activation)
+                    (removed if done else failed).append(role.id)
+                except (SecurityError, discord.HTTPException):
+                    failed.append(role.id)
+                continue
             async with self.repo.transaction(guild.id) as c:
                 if protected_action:
                     protected_id, grant = protected_action
                     decision = await self.repo.protected_decision(c, guild.id, actor_id, protected_id)
-                    if (not decision or not decision['enabled'] or not decision['is_protected']
+                    if (not decision or not decision['enabled'] or decision.get('observe', False) or not decision['is_protected']
                             or decision['can_grant' if grant else 'can_revoke']):
                         break
                     if observed is not None and (discord.utils.utcnow() - observed).total_seconds() > MAX_AGE:
                         break
                 else:
                     settings = await self.repo.settings(c, guild.id)
-                    if (not settings['enabled'] or (admin_activation and (
+                    if (not settings['enabled'] or settings.get('observe', False) or (admin_activation and (
                             not settings.get('block_admin_activation', False) or observed is None or
                             (discord.utils.utcnow() - observed).total_seconds() > MAX_AGE))):
                         failed.extend(item.id for item in dangerous if item.id not in removed and item.id not in failed)
                         break
                 try:
                     hierarchy(guild, guild.me, actor, role)
-                    await actor.remove_roles(role, reason=reason, atomic=True)
+                    from protection.common.actions import power_change, apply_power_change
+                    change = power_change(actor, role, top=guild.me.top_role,
+                        can_manage=guild.me.guild_permissions.manage_roles, mask=power_mask)
+                    await apply_power_change(actor, role, change, reason=reason)
                     removed.append(role.id)
                     if protected_action:
                         await self.repo.log(c, guild.id, actor_id, 'protected_actor_power_removed', target_id=actor_id, role_id=role.id,
@@ -176,6 +198,44 @@ class MassRoleProtection:
         if verified is not None and not failed and len(removed) == len(dangerous):
             verified.add(actor_id)
         return removed, failed
+
+    async def neutralize_bot_role(self, guild, actor, role, audit_id, reason, *, power_mask,
+                                 protected_action, observed, admin_activation):
+        me = guild.me
+        if (me is None or not me.guild_permissions.manage_roles or actor.id == guild.owner_id or
+                actor.top_role >= me.top_role or role >= me.top_role or role.is_default()):
+            raise SecurityError('Hierarquia ou Gerenciar cargos insuficiente para neutralizar o bot.')
+        original = role.permissions.value
+        applied = original & ~power_mask
+        async with self.repo.transaction(guild.id) as c:
+            if protected_action:
+                protected_id, grant = protected_action
+                decision = await self.repo.protected_decision(c, guild.id, actor.id, protected_id)
+                if not decision or not decision['enabled'] or decision.get('observe', False) or not decision['is_protected'] or decision['can_grant' if grant else 'can_revoke']:
+                    return False
+            else:
+                settings = await self.repo.settings(c, guild.id)
+                if not settings['enabled'] or settings.get('observe', False) or admin_activation and not settings.get('block_admin_activation', False):
+                    return False
+            if observed is not None and (discord.utils.utcnow() - observed).total_seconds() > MAX_AGE:
+                return False
+            await self.repo.log(c, guild.id, actor.id, 'managed_bot_power_containment', target_id=actor.id,
+                role_id=role.id, details={'audit_id': audit_id, 'before_permissions': original,
+                    'applied_permissions': applied, 'result': 'containment_pending'})
+        # The intent commits before touching the managed role. Never remove its membership.
+        try:
+            from protection.common.actions import power_change, apply_power_change
+            change = power_change(actor, role, top=me.top_role, can_manage=me.guild_permissions.manage_roles, mask=power_mask)
+            await apply_power_change(actor, role, change, reason=reason)
+        except discord.HTTPException:
+            async with self.repo.transaction(guild.id) as c:
+                await self.repo.log(c, guild.id, actor.id, 'managed_bot_power_containment', target_id=actor.id,
+                    role_id=role.id, details={'audit_id': audit_id, 'result': 'partial'})
+            raise
+        async with self.repo.transaction(guild.id) as c:
+            await self.repo.log(c, guild.id, actor.id, 'managed_bot_power_containment', target_id=actor.id,
+                role_id=role.id, details={'audit_id': audit_id, 'result': 'success'})
+        return True
 
     async def rollback(self, guild, actor_id, events, observed):
         restored = revoked = skipped = 0
@@ -211,7 +271,7 @@ class MassRoleProtection:
                 role = roles.get(role_id)
                 async with self.repo.transaction(guild.id) as c:
                     settings = await self.repo.settings(c, guild.id)
-                    if not settings['enabled'] or discord.utils.utcnow().timestamp() - timestamp > MAX_AGE:
+                    if not settings['enabled'] or settings.get('observe', False) or discord.utils.utcnow().timestamp() - timestamp > MAX_AGE:
                         skipped += 1
                         continue
                     if role is None:

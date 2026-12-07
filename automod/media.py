@@ -35,3 +35,17 @@ def animated_media(message):
             count += 1
             targets.extend(link_targets(str(getattr(sticker, 'url', '') or '')))
     return count, targets
+
+
+def rich_message_text(message):
+    parts = [getattr(message, 'content', '')[:4000]]
+    for embed in getattr(message, 'embeds', ())[:10]:
+        parts.extend(str(value)[:1500] for value in (getattr(embed, 'title', None),
+            getattr(embed, 'description', None), getattr(embed, 'url', None)) if value)
+        for field in getattr(embed, 'fields', ())[:5]:
+            parts.append(str(getattr(field, 'value', ''))[:500])
+        for key in ('image', 'thumbnail'):
+            url = getattr(getattr(embed, key, None), 'url', None)
+            if url:
+                parts.append(str(url)[:500])
+    return '\n'.join(parts)[:12000]

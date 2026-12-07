@@ -596,3 +596,14 @@ class ProtectedRolesTests(unittest.IsolatedAsyncioTestCase):
         result = next(row for row in self.repo.logs if row[2] == 'protected_actor_contained')
         self.assertEqual(result[3]['details']['failed_power_roles'], [80, 81])
         self.assertEqual(result[3]['details']['result'], 'partial')
+
+    async def test_observation_logs_protected_change_without_punishing_or_reversing(self):
+        await self.protect()
+        self.equip_power_roles()
+        self.repo.config['observe'] = True
+        await self.event(True)
+        self.actor.remove_roles.assert_not_awaited()
+        self.target.remove_roles.assert_not_awaited()
+        self.target.add_roles.assert_not_awaited()
+        self.assertTrue(any(action == 'protected_role_blocked' and details['details']['result'] == 'observed_only'
+                            for _, _, action, details in self.repo.logs))

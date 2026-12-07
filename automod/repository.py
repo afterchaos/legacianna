@@ -66,6 +66,9 @@ class AutomodRepository:
     async def plan_timeout(self, number, previous, deadline):
         await database.pool.execute('UPDATE automod_incidents SET previous_until=$2,applied_until=$3 WHERE id=$1', number, previous, deadline)
 
+    async def mark_observed(self, number):
+        await database.pool.execute('UPDATE automod_incidents SET observed=true WHERE id=$1', number)
+
     async def record_containment(self, guild_id, user_id, number, details):
         repository = SecurityRepository()
         async with repository.transaction(guild_id) as connection:

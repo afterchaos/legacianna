@@ -63,6 +63,58 @@ class MassActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(action == 'mass_action_contained' for _, _, action, _ in self.repo.logs))
         self.fixture.audit.notify.assert_called_once()
 
+    async def test_active_antiraid_owns_channel_deletions(self):
+        anti = NS(ready=True, repo=NS(settings=AsyncMock(return_value={'enabled': True, 'observe': False})))
+        self.fixture.service.bot.get_cog = lambda name: anti if name == 'AntiRaid' else None
+        for target in (200, 201, 202):
+            await self.protection.process(self.entry('channel_delete', target))
+        self.actor.remove_roles.assert_not_awaited()
+        self.assertFalse(self.protection.recent)
+
+    async def test_observation_never_strips_roles_or_reverts_timeouts(self):
+        self.repo.config['observe'] = True
+        for target in (200, 201, 202):
+            await self.protection.process(self.entry('channel_delete', target))
+            await self.timeout_event(target)
+        self.actor.remove_roles.assert_not_awaited()
+        self.assertFalse(any(action == 'mass_timeout_reversal' for _, _, action, _ in self.repo.logs))
+
+    async def test_managed_admin_bot_is_neutralized_by_module_one(self):
+        self.actor.bot = True
+        self.admin.managed = True
+        self.admin.tags = NS(bot_id=self.actor.id)
+        async def edit(**kwargs):
+            self.assertTrue(any(action == 'managed_bot_power_containment' and
+                details['details']['result'] == 'containment_pending' for _, _, action, details in self.repo.logs))
+            self.admin.permissions = kwargs['permissions']
+            return self.admin
+        self.admin.edit = AsyncMock(side_effect=edit)
+        for target in (200, 201, 202):
+            await self.protection.process(self.entry('channel_delete', target))
+        self.admin.edit.assert_awaited_once()
+        self.assertIn(self.admin, self.actor.roles)
+        self.assertFalse(self.admin.permissions.administrator)
+        self.assertIn(self.normal, self.actor.roles)
+
+    async def test_managed_bot_above_guard_is_not_modified(self):
+        self.actor.bot = True
+        self.admin.managed = True
+        self.admin.tags = NS(bot_id=self.actor.id)
+        self.admin.edit = AsyncMock()
+        self.actor.top_role.position = 11
+        for target in (200, 201, 202):
+            await self.protection.process(self.entry('channel_delete', target))
+        self.admin.edit.assert_not_awaited()
+
+    async def test_other_integration_role_is_never_globally_modified(self):
+        self.actor.bot = True
+        self.admin.managed = True
+        self.admin.tags = NS(bot_id=999999)
+        self.admin.edit = AsyncMock()
+        for target in (200, 201, 202):
+            await self.protection.process(self.entry('channel_delete', target))
+        self.admin.edit.assert_not_awaited()
+
     async def test_mass_timeouts_strip_then_restore(self):
         events = []
         original = self.actor.remove_roles.side_effect

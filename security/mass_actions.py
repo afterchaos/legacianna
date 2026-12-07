@@ -66,6 +66,10 @@ class MassActionProtection:
         if event is None:
             return
         guild = entry.guild
+        if event[0] == 'channel_delete':
+            from protection.common.runtime import structural_owner
+            if await structural_owner(self.service.bot, guild.id) == 'antiraid':
+                return
         actor_id = getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)
         target_id = getattr(entry.target, 'id', None)
         if target_id is None:
@@ -102,7 +106,7 @@ class MassActionProtection:
                 settings = await self.repo.settings(connection, guild.id)
                 if not settings['enabled']:
                     return
-                attack = count >= settings['mass_threshold'] or active
+                attack = (count >= settings['mass_threshold'] or active) and not settings.get('observe', False)
                 await self.repo.log(connection, guild.id, actor_id,
                     'mass_action_attack' if attack else 'mass_action_observed', target_id=target_id,
                     details={'kind': kind, 'audit_id': entry.id, 'count': count, 'limit': settings['mass_threshold'],
@@ -133,7 +137,7 @@ class MassActionProtection:
                 critical=True, group_key='mass_actions_' + kind, observed_at=entry.created_at,
                 fields=operation_fields(actor_id=actor_id) + [
                     ('Alvos na janela', f'{count} em {WINDOW} segundos • limite {settings["mass_threshold"]}', True),
-                    ('Cargos removidos', '\n'.join(reference(role_id, 'role') for role_id in removed[:5]) or 'Nenhum cargo removível.', False),
+                    ('Cargos retirados ou poderes neutralizados', '\n'.join(reference(role_id, 'role') for role_id in removed[:5]) or 'Nenhum cargo contido.', False),
                     ('Resultado', f'{restored} timeouts revertidos • {skipped} não revertidos.' if kind == 'timeout' else
                         'Canais excluídos e suas mensagens não são recuperados automaticamente.', False),
                     ('Limites', 'Contenção parcial. Confira permissões, hierarquia e integrações.' if failed or skipped else 'Contenção concluída.', False)])
@@ -152,7 +156,7 @@ class MassActionProtection:
             try:
                 async with self.repo.transaction(guild.id) as connection:
                     settings = await self.repo.settings(connection, guild.id)
-                    if not settings['enabled']:
+                    if not settings['enabled'] or settings.get('observe', False):
                         skipped += 1
                         continue
                     await self.repo.log(connection, guild.id, None, 'mass_timeout_reversal', target_id=target_id,

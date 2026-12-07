@@ -271,7 +271,7 @@ class RoleGuard:
                 guild = next(item for item in args if item is not None).guild
                 channel_id = self.service.bot.security_log_channels.get(guild.id)
                 self.audit.notify(guild.id, channel_id, 'Falha no monitoramento',
-                                  'Não foi possível processar um evento. Confira o banco, as permissões do bot e o canal de avisos em /painel.', critical=True)
+                                  'Não foi possível processar um evento. Confira o banco, as permissões do bot e o canal de avisos em /seguranca painel.', critical=True)
             finally:
                 queue.task_done()
 
@@ -349,7 +349,7 @@ class RoleGuard:
             if not settings['enabled'] or not settings.get('block_admin_activation', False):
                 return
             stale = (discord.utils.utcnow() - observed).total_seconds() > 30
-            result = 'unidentified' if actor_id is None else 'stale' if stale else 'containment_pending'
+            result = 'observed_only' if settings.get('observe', False) else 'unidentified' if actor_id is None else 'stale' if stale else 'containment_pending'
             await self.repo.log(c, guild.id, actor_id, 'admin_activation_blocked', role_id=role_id,
                 details={'audit_id': entry.id if entry else None, 'result': result,
                          'observed_at': observed.isoformat()})
@@ -389,7 +389,7 @@ class RoleGuard:
         role = await self.service.roles(guild, role_id)
         async with self.repo.transaction(guild.id) as c:
             settings = await self.repo.settings(c, guild.id)
-            if not settings['enabled'] or not settings.get('block_admin_activation', False):
+            if not settings['enabled'] or settings.get('observe', False) or not settings.get('block_admin_activation', False):
                 return 'disabled'
             if (discord.utils.utcnow() - observed).total_seconds() > 30:
                 return 'stale'

@@ -6,7 +6,7 @@ import config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-8s %(name)s %(message)s")
 
-EXTENSOES = ("cogs.security", "cogs.automod", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo")
+EXTENSOES = ("cogs.protection_runtime", "cogs.security", "cogs.automod", "cogs.antiraid", "cogs.seguranca", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo")
 
 
 class Legacianna(commands.Bot):
@@ -24,7 +24,7 @@ class Legacianna(commands.Bot):
 
     async def close(self):
         try:
-            for extension in tuple(self.extensions):
+            for extension in reversed(tuple(self.extensions)):
                 await self.unload_extension(extension)
             await super().close()
         finally:

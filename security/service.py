@@ -25,11 +25,11 @@ class SecurityService:
 
     async def configure(self, guild, actor, changes: dict, reason: str):
         owner(guild, actor.id)
-        allowed = {'enabled', 'log_channel_id', 'mass_threshold', 'block_admin_activation'}
+        allowed = {'enabled', 'observe', 'log_channel_id', 'mass_threshold', 'block_admin_activation'}
         if not changes or not changes.keys() <= allowed:
             raise SecurityError('Configuração inválida.')
         for key, value in changes.items():
-            if key in {'enabled', 'block_admin_activation'} and type(value) is not bool:
+            if key in {'enabled', 'observe', 'block_admin_activation'} and type(value) is not bool:
                 raise SecurityError('Configuração booleana inválida.')
             if key == 'log_channel_id':
                 snowflake(value)

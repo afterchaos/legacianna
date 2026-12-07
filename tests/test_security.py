@@ -178,6 +178,35 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await acknowledge(interaction))
         interaction.response.defer.assert_not_awaited()
 
+    async def test_concurrent_acknowledgements_share_one_request(self):
+        import asyncio
+        interaction = self.interaction()
+        async def delayed():
+            await asyncio.sleep(.01)
+        async def defer(**kwargs):
+            await delayed()
+        interaction.response.defer.side_effect = defer
+        self.assertEqual(await asyncio.gather(acknowledge(interaction), acknowledge(interaction)), [True, True])
+        interaction.response.defer.assert_awaited_once()
+
+    async def test_rejected_ack_never_retries_or_sends_followup(self):
+        interaction = self.interaction()
+        interaction.response.defer.side_effect = self.unknown()
+        self.assertFalse(await acknowledge(interaction))
+        self.assertFalse(await acknowledge(interaction))
+        await respond(interaction, 'não executar')
+        interaction.response.defer.assert_awaited_once()
+        interaction.followup.send.assert_not_awaited()
+        interaction.response.send_message.assert_not_awaited()
+
+    async def test_other_process_acknowledgement_does_not_authorize_execution(self):
+        interaction = self.interaction()
+        interaction.response.defer.side_effect = discord.HTTPException(NS(status=400, reason='Bad Request'),
+            {'code': 40060, 'message': 'Interaction has already been acknowledged'})
+        self.assertFalse(await acknowledge(interaction))
+        self.assertFalse(await acknowledge(interaction))
+        interaction.response.defer.assert_awaited_once()
+
     async def test_command_check_stops_when_discord_rejects_ack(self):
         interaction=self.interaction()
         interaction.response.defer.side_effect=self.unknown()

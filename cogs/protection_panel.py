@@ -56,7 +56,7 @@ class ProtectionPanel(discord.ui.View):
     async def interaction_check(self, interaction):
         try:
             if interaction.guild_id != self.guild.id or interaction.user.id != self.user_id:
-                raise SecurityError('Este painel pertence a outra pessoa. Abra o seu com /painel.')
+                raise SecurityError('Este painel pertence a outra pessoa. Abra o seu com /seguranca painel.')
             owner(self.guild, interaction.user.id)
             if not self.security.ready:
                 raise SecurityError('Proteção indisponível. Confira a conexão com o banco e as migrations 001 e 003.')

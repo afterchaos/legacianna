@@ -1,8 +1,16 @@
 # Legacy Security — Módulo 02
 
+Interface atual: [Central de segurança](SEGURANCA.md). Aplique também a migration 007 e sincronize `/seguranca`. JSON fica na opção avançada; a configuração comum usa seletores e formulários.
+
 Moderação assíncrona de mensagens, independente da proteção de cargos do Módulo 01.
 O padrão é **desativado**, com **observação ligada** e **IA desligada**.
 Não foram adicionadas dependências. O pool de `database.py` é compartilhado.
+
+Menções globais repetidas também contam como spam: o padrão `broadcast_count=3`
+bloqueia três mensagens com `@everyone`/`@here` dentro de `window_seconds`, mesmo
+em canais diferentes. A detecção usa o flag de menção real do Discord e não exige
+seis marcações na mesma mensagem. Ajuste `broadcast_count` em `/seguranca painel`
+(2 a 20). A limpeza inclui as mensagens anteriores da sequência.
 
 ## Instalação e ativação
 
@@ -10,17 +18,14 @@ Não foram adicionadas dependências. O pool de `database.py` é compartilhado.
    do Supabase, usando o proprietário do banco. A migration é transacional,
    aditiva e pode ser executada novamente. Não altera as tabelas do Módulo 01.
 2. Reinicie o bot. Sem a migration, somente o AutoMod fica indisponível.
-3. Como proprietário do Security, use o comando existente `+sincronizar`.
-   Ele registra `/painel` e o grupo `/automod` neste servidor.
+3. Aplique também a migration 007, reinicie e, como proprietário do Security, use `+sincronizar` para registrar `/seguranca`.
 4. Crie um canal privado para registros. Remova **Ver canal** de `@everyone`,
    permita o acesso dos administradores e do bot e confira os demais cargos.
-5. Abra `/automod config`, clique em **Editar configuração** e preencha
-   `log_channel_id` com o ID numérico do canal. Mantenha `observe: true`.
-6. Configure as listas e os limites abaixo. Use `/automod test` com textos fictícios.
-7. Execute `/automod enable`. Em observação, o bot registra ocorrências sem
+5. Use `/seguranca configurar` para selecionar os canais e o cargo de quarentena. Configure limites e filtros em `/seguranca painel`.
+6. Configure as listas e os limites abaixo. Use `/seguranca teste area:mensagens` com textos fictícios.
+7. Execute `/seguranca modo modo:observar area:mensagens`. Em observação, o bot registra ocorrências sem
    excluir, advertir ou aplicar timeout.
-8. Depois de revisar os registros, use **Alternar observação** no painel para
-   habilitar punições. `/automod disable` interrompe a moderação.
+8. Depois de revisar os registros, use `/seguranca modo modo:proteger area:mensagens` para habilitar punições. `modo:desligado` interrompe a moderação.
 
 Não foi realizado deploy, sincronização com o Discord ou alteração no banco remoto.
 Mantenha somente uma instância do bot, como no restante do projeto.
@@ -49,14 +54,14 @@ nem isenção de conteúdo/spam.
 
 | Comando | Uso |
 | --- | --- |
-| `/automod config` | Painel com menu de seções, botão de edição e observação |
-| `/automod enable` | Ativar; exige canal privado de registros válido |
-| `/automod disable` | Desativar |
-| `/automod filter [arquivo]` | Editar palavras proibidas ou importar uma lista JSON por anexo |
-| `/automod links` | Editar domínios e códigos de convites autorizados |
-| `/automod exceptions` | Liberar links por canal, cargo e usuário |
-| `/automod history member [incident_id]` | Últimas dez ocorrências ou uma ocorrência antiga pelo ID; seleção para anular e reverter |
-| `/automod test text` | Classificar sem punição nem registro de ocorrência |
+| `/seguranca painel` | Painel com menu de seções, botão de edição e observação |
+| `/seguranca modo modo:proteger area:mensagens` | Ativar; exige canal privado de registros válido |
+| `/seguranca modo modo:desligado area:mensagens` | Desativar |
+| `/seguranca filtro [arquivo]` | Editar palavras proibidas ou importar uma lista JSON por anexo |
+| `/seguranca filtro` | Editar domínios e códigos de convites autorizados |
+| `/seguranca filtro` | Liberar links por canal, cargo e usuário |
+| `/seguranca historico origem:mensagens member [incident_id]` | Últimas dez ocorrências ou uma ocorrência antiga pelo ID; seleção para anular e reverter |
+| `/seguranca teste area:mensagens text` | Classificar sem punição nem registro de ocorrência |
 
 O teste não altera contadores reais e não simula várias mensagens de flood ou
 repetição. Ele utiliza as exceções do administrador e canal em que foi executado.
@@ -79,7 +84,7 @@ Na seção de palavras:
 
 Para uma lista que não cabe na caixa do Discord, salve esse mesmo JSON em um
 arquivo UTF-8 `.json` ou `.txt` de até 64 KB. Depois de reiniciar e executar
-`+sincronizar`, use `/automod filter`, selecione a opção **arquivo** e anexe-o.
+`+sincronizar`, use `/seguranca filtro`, selecione a opção **arquivo** e anexe-o.
 A importação valida o arquivo inteiro antes de salvar e substitui somente a
 lista de palavras; as demais configurações são preservadas. Itens idênticos
 são removidos. Para limpar a lista, importe `{"words": []}`.
@@ -145,7 +150,7 @@ continuam sujeitos a esse limite. Uma URL e o embed do mesmo GIF contam uma vez.
 Ao atingir o limite, a limpeza inclui as mensagens com links/GIFs daquela janela,
 respeitando a prioridade de retirada de cargos e timeout. Edições do mesmo ID
 atualizam a contagem sem adicionar outra mensagem, incluindo embeds e anexos
-que aparecem após o envio. `/automod test` continua aceitando apenas texto;
+que aparecem após o envio. `/seguranca teste area:mensagens` continua aceitando apenas texto;
 metadados de GIFs são verificados no fluxo real de mensagens.
 
 ## Detecção, contexto e privacidade
@@ -248,7 +253,7 @@ a hierarquia imposta pelo Discord.
 As tentativas e resultados são auditados em `security_logs`, vinculados ao número
 da ocorrência AutoMod, sem nova migration. Se a gravação da intenção falhar, nenhuma
 retirada é iniciada. As mudanças feitas pelo próprio bot são reconhecidas como
-internas pelo Módulo 01. A reversão em `/automod history` continua anulando a infração
+internas pelo Módulo 01. A reversão em `/seguranca historico origem:mensagens` continua anulando a infração
 e restaurando o timeout correspondente; **cargos sensíveis retirados exigem revisão
 e devolução manual por um proprietário**, para evitar restaurar privilégios de ataque.
 
@@ -287,7 +292,7 @@ no PostgreSQL. Registros antigos não são preenchidos retroativamente.
 Se o canal perder a privacidade ou permissões, o envio é suspenso e há aviso técnico
 no console; a ocorrência permanece no banco. Revise os cargos que acessam o canal.
 
-Em `/automod history`, selecione uma ocorrência para anulá-la. Para uma ocorrência
+Em `/seguranca historico origem:mensagens`, selecione uma ocorrência para anulá-la. Para uma ocorrência
 antiga, informe seu `incident_id`. A anulação registra administrador e horário,
 exclui a infração da progressão e restaura o timeout anterior somente quando o
 timeout atual ainda corresponde ao aplicado naquela ocorrência. Alterações

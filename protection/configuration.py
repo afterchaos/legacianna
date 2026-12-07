@@ -1,0 +1,168 @@
+"""Validated, atomic configuration changes for the unified Discord interface."""
+import asyncio
+import json
+
+import database
+from automod.rules import validate_settings
+from automod.service import private_log_channel
+from antiraid.rules import validate
+from security.policy import SecurityError, owner
+
+AREAS = ('mensagens', 'antiraid', 'cargos')
+
+
+def mode_label(settings, *, ready=True, issues=()):
+    if not ready:
+        return 'Indisponível'
+    if not settings.get('enabled'):
+        return 'Desligado'
+    if issues:
+        return 'Configuração incompleta'
+    return 'Somente observando' if settings.get('observe', False) else 'Protegendo'
+
+
+class ProtectionConfiguration:
+    def __init__(self, bot):
+        self.bot = bot
+
+    def components(self):
+        return {'mensagens': self.bot.get_cog('Automod'), 'antiraid': self.bot.get_cog('AntiRaid'),
+                'cargos': self.bot.get_cog('Security')}
+
+    def require_ready(self):
+        cogs = self.components()
+        if any(cog is None or not cog.ready for cog in cogs.values()):
+            raise SecurityError('Proteção indisponível. Confira o banco e as migrations 001 a 007 e reinicie o bot.')
+        return cogs
+
+    async def read(self, guild_id):
+        cogs = self.require_ready()
+        async def roles():
+            async with cogs['cargos'].repo.transaction(guild_id) as connection:
+                return dict(await cogs['cargos'].repo.settings(connection, guild_id))
+        values = await asyncio.gather(cogs['mensagens'].repo.settings(guild_id),
+                                      cogs['antiraid'].repo.settings(guild_id), roles())
+        return dict(zip(AREAS, values))
+
+    def issues(self, guild, area, settings):
+        cogs = self.components()
+        try:
+            if area == 'antiraid':
+                cogs[area].service.validate_activation(guild, settings)
+            elif area == 'cargos':
+                return cogs[area].service.diagnose(guild, settings)
+            else:
+                channel = guild.get_channel(settings.get('log_channel_id'))
+                if not private_log_channel(guild, channel):
+                    return ['Escolha um canal de registros privado e acessível ao bot.']
+                if not settings['observe'] and not all((guild.me.guild_permissions.manage_messages,
+                        guild.me.guild_permissions.moderate_members, guild.me.guild_permissions.manage_roles)):
+                    return ['Faltam permissões para limpar mensagens, moderar membros ou gerenciar cargos.']
+        except (SecurityError, ValueError) as error:
+            return [str(error)]
+        return []
+
+    async def _validate(self, guild, current, changes):
+        cogs = self.require_ready()
+        anti = cogs['antiraid']
+        if await anti.recovery.busy(guild.id):
+            raise SecurityError('Conclua ou cancele a reconstrução antes de alterar a configuração.')
+        state = await anti.repo.state(guild.id)
+        if state['level'] and any(key not in {'enabled', 'observe'} for key in changes.get('antiraid', {})):
+            raise SecurityError('Encerre o incidente antes de alterar limites, canais ou reconstrução.')
+        anti_changes = changes.get('antiraid', {})
+        if any(key in anti_changes and anti_changes[key] != current['antiraid'][key]
+               for key in ('quarantine_role_id', 'verification_channel_id')):
+            if await anti.repo.active_quarantines(guild.id):
+                raise SecurityError('Libere as quarentenas pendentes antes de trocar o cargo ou a verificação.')
+        for area, values in changes.items():
+            if area not in AREAS:
+                raise SecurityError('Área de proteção inválida.')
+            merged = {**current[area], **values}
+            if area == 'mensagens':
+                validate_settings(values)
+            elif area == 'antiraid':
+                validate(merged)
+            elif set(values) - {'enabled', 'observe', 'log_channel_id', 'mass_threshold', 'block_admin_activation'}:
+                raise SecurityError('Configuração de cargos inválida.')
+            elif ('mass_threshold' in values and (type(values['mass_threshold']) is not int or not 2 <= values['mass_threshold'] <= 100)):
+                raise SecurityError('O limite de cargos deve ficar entre 2 e 100.')
+            if area == 'cargos' and any(type(values[key]) is not bool for key in ('enabled', 'observe', 'block_admin_activation') if key in values):
+                raise SecurityError('Use uma opção de modo válida.')
+            if merged['enabled']:
+                issues = self.issues(guild, area, merged)
+                if issues:
+                    raise SecurityError('; '.join(issues))
+
+    async def _persist(self, guild, actor, current, changes):
+        cogs = self.components()
+        # A single commit prevents half of a global mode change from being saved.
+        async with cogs['cargos'].repo.transaction(guild.id) as connection:
+            for area, values in changes.items():
+                if area == 'cargos':
+                    await connection.execute('INSERT INTO security_settings(guild_id) VALUES($1) ON CONFLICT DO NOTHING', guild.id)
+                    for key, value in values.items():
+                        await connection.execute(f'UPDATE security_settings SET {key}=$2,updated_at=now() WHERE guild_id=$1', guild.id, value)
+                else:
+                    table = {'mensagens': 'automod_settings', 'antiraid': 'antiraid_settings'}[area]
+                    await connection.execute(f'INSERT INTO {table}(guild_id,settings) VALUES($1,$2::jsonb) '
+                        f'ON CONFLICT(guild_id) DO UPDATE SET settings={table}.settings || EXCLUDED.settings,updated_at=now()',
+                        guild.id, json.dumps(values))
+            await cogs['cargos'].repo.log(connection, guild.id, actor.id, 'protection_config',
+                details={'before': {area: {key: current[area].get(key) for key in values} for area, values in changes.items()},
+                         'after': changes, 'result': 'success'})
+        for area in ('mensagens', 'antiraid'):
+            cogs[area].repo.cache.pop(guild.id, None)
+        cogs['antiraid'].service.configs[guild.id] = {**current['antiraid'], **changes.get('antiraid', {})}
+        self.bot.security_log_channels[guild.id] = changes.get('cargos', {}).get('log_channel_id', current['cargos']['log_channel_id'])
+
+    async def update(self, guild, actor, changes, *, mode_change=False):
+        owner(guild, actor.id)
+        cogs = self.require_ready()
+        anti = cogs['antiraid']
+        async with anti.service.locks[guild.id % 64]:
+            async with anti.repo.guard(guild.id):
+                current = await self.read(guild.id)
+                await self._validate(guild, current, changes)
+                anti_values = changes.get('antiraid', {})
+                if mode_change and anti_values and (not anti_values['enabled'] or anti_values['observe']):
+                    state = await anti.repo.state(guild.id)
+                    state = await anti.service.transition(guild, current['antiraid'], state, 0)
+                    if state['level']:
+                        raise SecurityError('O lockdown ainda tem restaurações pendentes; corrija antes de trocar o modo.')
+                await self._persist(guild, actor, current, changes)
+                if anti_values and anti_values.get('enabled') is False:
+                    anti.service.detectors.pop(guild.id, None)
+
+    async def set_mode(self, guild, actor, mode, area='todos'):
+        if mode not in {'desligado', 'observar', 'proteger'} or area not in (*AREAS, 'todos'):
+            raise SecurityError('Modo ou área inválidos.')
+        values = dict(enabled=mode != 'desligado', observe=mode == 'observar')
+        await self.update(guild, actor, {name: dict(values) for name in (AREAS if area == 'todos' else [area])}, mode_change=True)
+
+    async def setup(self, guild, actor, *, logs, verification, quarantine, lockdown):
+        current = await self.read(guild.id)
+        anti = {**current['antiraid'], 'log_channel_id': logs, 'verification_channel_id': verification,
+                'quarantine_role_id': quarantine, 'lockdown_channels': lockdown}
+        if not private_log_channel(guild, guild.get_channel(logs)):
+            raise SecurityError('O canal de registros precisa ser privado e acessível ao bot.')
+        self.components()['antiraid'].service.validate_setup(guild, anti)
+        for number in lockdown:
+            channel = guild.get_channel(number)
+            import discord
+            if not isinstance(channel, (discord.TextChannel, discord.ForumChannel)) or number in {logs, verification}:
+                raise SecurityError('Lockdown aceita canais de texto/fórum distintos dos registros e verificação.')
+        await self.update(guild, actor, {'mensagens': {'log_channel_id': logs}, 'cargos': {'log_channel_id': logs},
+            'antiraid': {key: anti[key] for key in ('log_channel_id', 'verification_channel_id', 'quarantine_role_id', 'lockdown_channels')}})
+
+    async def history(self, guild_id, *, user_id=None, source='todos'):
+        # Existing journals stay authoritative; no migration or deletion of historical records.
+        return await database.pool.fetch("SELECT * FROM ("
+            "SELECT 'segurança' AS source,id,action,created_at,details FROM security_logs "
+            "WHERE guild_id=$1 AND ($2::bigint IS NULL OR target_id=$2 OR executor_id=$2) "
+            "AND ($3='todos' OR (action NOT LIKE 'antiraid_%' AND action NOT LIKE 'automod_%')) "
+            "UNION ALL SELECT 'mensagens',id,action,created_at,jsonb_build_object('category',category,'observed',observed) "
+            "FROM automod_incidents WHERE guild_id=$1 AND ($2::bigint IS NULL OR user_id=$2) AND $3='todos' "
+            "UNION ALL SELECT 'raid',id,'incidente',started_at,jsonb_build_object('level',peak_level,'observed',observed) "
+            "FROM antiraid_incidents WHERE guild_id=$1 AND $2::bigint IS NULL AND $3='todos'"
+            ") AS records ORDER BY created_at DESC,id DESC LIMIT 15", guild_id, user_id, source)

@@ -99,7 +99,7 @@ por cargo gestor nessa autorização. Proprietários continuam isentos.
 Os pedidos antigos não são executados, e os comandos de alteração de
 cargos em massa pelo bot foram removidos. Os botões em mensagens de pedidos antigos
 apenas informam que o fluxo foi desativado, sem consultar nem executar pedidos.
-O único comando Slash ativo é `/painel`; `+resetarnomes` continua disponível.
+O único comando Slash ativo é `/seguranca painel`; `+resetarnomes` continua disponível.
 
 Na proteção individual, a pré-checagem é feita em lote e uma consulta com JOIN
 reúne o estado da proteção e a permissão da pessoa. Essa decisão é revalidada na

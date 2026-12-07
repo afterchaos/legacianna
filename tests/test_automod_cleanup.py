@@ -207,6 +207,22 @@ class FloodPipelineTests(unittest.IsolatedAsyncioTestCase):
         await self.drain()
         self.assertIn(message.id, self.channels[3].messages)
 
+    async def test_queued_action_respects_new_observation_mode_and_releases_buffers(self):
+        from automod.rules import Finding
+        from protection.common.cleanup import DeferredCleanup
+        message = self.message('spam já detectado')
+        buffer = DeferredCleanup(self.cog.cleaner, message.channel.id, message.id)
+        buffer.submit(message.channel, message.id)
+        self.assertEqual(self.cog.cleaner.deferred_count, 1)
+        active = self.repo.config.copy()
+        self.repo.config['observe'] = True
+        await self.cog.service.finish_action((message, active, Finding('spam', 'light', 'Flood de mensagens', spam=True), 1, 1, buffer))
+        self.assertEqual(self.cog.cleaner.deferred_count, 0)
+        self.assertTrue(buffer.ready)
+        self.cog.service.contain_spammer.assert_not_awaited()
+        self.member.timeout.assert_not_awaited()
+        self.assertIn(message.id, self.channels[3].messages)
+
     async def test_maximum_flood_threshold_keeps_first_ids_during_slow_claim(self):
         self.repo.config.update(flood_count=100, repeat_count=30)
         original = self.repo.claim
@@ -295,7 +311,7 @@ class CleanerTests(unittest.IsolatedAsyncioTestCase):
         first = cleaner.submit(channel, 1)
         self.assertIs(first, cleaner.submit(channel, 1))
         second = cleaner.submit(channel, 2)
-        with self.assertLogs('legacianna.automod', level='WARNING'):
+        with self.assertLogs('legacianna.protection.cleanup', level='WARNING'):
             overflow = cleaner.submit(channel, 3)
         self.assertFalse(await overflow)
         worker = asyncio.create_task(cleaner.worker())

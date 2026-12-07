@@ -16,36 +16,10 @@ from security.policy import SecurityError, is_security_owner
 from security.repository import Repository
 from security.service import SecurityService
 
+from protection.common.interactions import response_state, acknowledge, respond
+
 log = logging.getLogger('legacianna.security')
 
-async def acknowledge(interaction: discord.Interaction) -> bool:
-    if interaction.response.is_done():
-        return True
-    try:
-        await interaction.response.defer(ephemeral=True)
-    except discord.InteractionResponded:
-        return True
-    except discord.HTTPException as error:
-        log.warning('security_interaction_ack_failed guild=%s code=%s status=%s',
-                    interaction.guild_id, error.code, error.status)
-        return False
-    return True
-
-async def respond(interaction: discord.Interaction, text: str, *, title='Operação concluída',
-                  error=False, fields=None, neutral=False, footer=None, warning=False, critical=False):
-    if error and title == 'Operação concluída':
-        title = 'Operação não realizada'
-    kwargs = dict(embed=embed(title, text, critical=error or critical, warning=warning,
-                             fields=fields, neutral=neutral, footer=footer), ephemeral=True,
-                  allowed_mentions=discord.AllowedMentions.none())
-    try:
-        if interaction.response.is_done():
-            await interaction.followup.send(**kwargs)
-        else:
-            await interaction.response.send_message(**kwargs)
-    except discord.HTTPException as failure:
-        log.warning('security_interaction_response_failed guild=%s code=%s status=%s',
-                    interaction.guild_id, failure.code, failure.status)
 
 class ApprovalView(discord.ui.View):
     """Reject buttons on historical messages without restoring the old workflow."""
@@ -56,7 +30,7 @@ class ApprovalView(discord.ui.View):
     async def decide(self, interaction, approve):
         if not await acknowledge(interaction):
             return
-        await respond(interaction, 'Os pedidos antigos foram desativados. Use /painel para configurar a proteção automática.', error=True)
+        await respond(interaction, 'Os pedidos antigos foram desativados. Use /seguranca painel para configurar a proteção automática.', error=True)
 
     @discord.ui.button(label='Aprovar', style=discord.ButtonStyle.success, custom_id='legacy:security:approve:v1')
     async def approve(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -94,7 +68,7 @@ class Security(commands.Cog):
                         *(asyncio.create_task(self.guard.worker(queue)) for queue in self.guard.member_queues)]
         self.maintenance.start()
         if not self.ready:
-            log.warning('security_schema_pending module_disabled=true migrations=001,003')
+            log.warning('security_schema_pending module_disabled=true migrations=001,003,007')
 
     async def cog_unload(self):
         self.maintenance.cancel()
@@ -111,7 +85,7 @@ class Security(commands.Cog):
         if interaction.guild is None:
             raise SecurityError('Use este comando dentro do servidor.')
         if not self.ready:
-            raise SecurityError('Módulo indisponível: confira as migrations 001 e 003 e reinicie o bot.')
+            raise SecurityError('Módulo indisponível: confira as migrations 001, 003 e 007 e reinicie o bot.')
         return True
 
     async def report_error(self, interaction, error):
@@ -122,15 +96,15 @@ class Security(commands.Cog):
             message = str(original)
         elif isinstance(original, discord.HTTPException):
             if original.code == 50035:
-                message = 'O Discord recusou o formato da mensagem ou dos controles (código 50035). Atualize e reinicie o bot, depois abra um novo /painel.'
+                message = 'O Discord recusou o formato da mensagem ou dos controles (código 50035). Atualize e reinicie o bot, depois abra um novo /seguranca painel.'
             elif original.code in (10062, 10015):
-                message = 'Esta interação expirou. Abra um novo /painel.'
+                message = 'Esta interação expirou. Abra um novo /seguranca painel.'
             elif getattr(getattr(interaction, 'command', None), 'qualified_name', None) == 'painel':
                 message = f'O Discord não conseguiu abrir o painel (código {original.code}, HTTP {original.status}). Confira o acesso do bot a este canal. Informe esse código se o erro continuar.'
             else:
                 message = 'O Discord recusou a operação. Confira hierarquia e permissões; operações incertas exigem revisão.'
         else:
-            message = 'Não foi possível concluir. Confira a conexão com o banco, as permissões do bot e o canal de avisos em /painel.'
+            message = 'Não foi possível concluir. Confira a conexão com o banco, as permissões do bot e o canal de avisos em /seguranca painel.'
         code = original.code if isinstance(original, discord.HTTPException) else None
         status = original.status if isinstance(original, discord.HTTPException) else None
         log.warning('security_command_failed guild=%s actor=%s type=%s code=%s status=%s',

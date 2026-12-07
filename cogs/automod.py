@@ -11,7 +11,8 @@ from discord import app_commands
 from discord.ext import commands
 
 from automod.repository import AutomodRepository
-from automod.cleanup import MessageCleaner
+from protection.common.cleanup import MessageCleaner
+from protection.common.runtime import cleaner_for, accepts_automod
 from automod.rules import DEFAULTS, LIMITS, validate_settings
 from automod.service import AutomodService, private_log_channel, ACTIONS, CATEGORIES, SEVERITIES
 from cogs.security import acknowledge, respond
@@ -44,7 +45,7 @@ class SettingsModal(discord.ui.Modal, title='Legacy Security • configuração'
         large = len(initial) > 4000
         self.value = discord.ui.TextInput(label='Configuração JSON', style=discord.TextStyle.paragraph,
             default='{}' if large else initial,
-            placeholder='Lista extensa: use /automod filter arquivo. {} mantém a lista; {"words": []} limpa.' if large else None,
+            placeholder='Lista extensa: use /seguranca filtro arquivo. {} mantém a lista; {"words": []} limpa.' if large else None,
             max_length=4000)
         self.add_item(self.value)
 
@@ -64,7 +65,7 @@ class SettingsModal(discord.ui.Modal, title='Legacy Security • configuração'
             if current['enabled'] and changes.get('log_channel_id', current['log_channel_id']) is None:
                 raise ValueError('Desative a moderação antes de remover o canal de registros.')
             await self.cog.repo.update(interaction.guild.id, changes)
-            await respond(interaction, 'Configuração salva. Use /automod config para conferir.')
+            await respond(interaction, 'Configuração salva. Use /seguranca painel para conferir.')
         except (ValueError, TypeError, UnicodeError):
             await respond(interaction, 'JSON inválido ou valores fora dos limites. Consulte docs/AUTOMOD.md.', error=True)
         except Exception:
@@ -92,7 +93,7 @@ class SettingsPanel(discord.ui.View):
 
     async def interaction_check(self, interaction):
         if interaction.user.id != self.owner_id:
-            await respond(interaction, 'Abra seu próprio /automod config.', error=True)
+            await respond(interaction, 'Abra seu próprio /seguranca painel.', error=True)
             return False
         return await authorize(self.cog, interaction)
 
@@ -138,7 +139,7 @@ class HistoryPanel(discord.ui.View):
 
     async def interaction_check(self, interaction):
         if interaction.user.id != self.owner_id:
-            await respond(interaction, 'Abra seu próprio /automod history.', error=True)
+            await respond(interaction, 'Abra seu próprio /seguranca historico origem:mensagens.', error=True)
             return False
         return await authorize(self.cog, interaction)
 
@@ -152,7 +153,8 @@ class Automod(commands.GroupCog, group_name='automod', group_description='Modera
         self.ready = False
         self.queue = asyncio.Queue(maxsize=2000)
         self.action_queue = asyncio.Queue(maxsize=500)
-        self.cleaner = MessageCleaner()
+        self.cleaner = cleaner_for(bot) or MessageCleaner()
+        self.owns_cleaner = getattr(bot, 'protection_runtime', None) is None
         self.service.cleaner = self.cleaner
         self.service.dispatch_action = self.dispatch_action
         self.workers = []
@@ -167,10 +169,11 @@ class Automod(commands.GroupCog, group_name='automod', group_description='Modera
             log.warning('automod_schema_pending module_disabled=true migration=004')
         self.workers = [*(asyncio.create_task(self.worker()) for _ in range(4)),
             *(asyncio.create_task(self.action_worker()) for _ in range(4)),
-            *(asyncio.create_task(self.cleaner.worker()) for _ in range(2))]
+            *(asyncio.create_task(self.cleaner.worker()) for _ in range(2) if self.owns_cleaner)]
 
     async def cog_unload(self):
-        self.cleaner.close()
+        if self.owns_cleaner:
+            self.cleaner.close()
         for worker in self.workers:
             worker.cancel()
         await asyncio.gather(*self.workers, return_exceptions=True)
@@ -206,7 +209,7 @@ class Automod(commands.GroupCog, group_name='automod', group_description='Modera
                 self.action_queue.task_done()
 
     def enqueue(self, message, edited=False):
-        if self.ready and message.guild and not message.author.bot and not message.webhook_id:
+        if self.ready and accepts_automod(message):
             if self.service.fast_cleanup(message, edited=edited):
                 return
             try:
@@ -253,7 +256,7 @@ class Automod(commands.GroupCog, group_name='automod', group_description='Modera
         # Only administrator-supplied configuration, never message evidence.
         text = json.dumps(summary, ensure_ascii=False, indent=2)
         if len(text) > 3200:
-            text = (f'{len(settings["words"])} expressões cadastradas. Para substituir a lista extensa, use /automod filter com arquivo JSON.'
+            text = (f'{len(settings["words"])} expressões cadastradas. Para substituir a lista extensa, use /seguranca filtro com arquivo JSON.'
                 if section == 'filter' else 'Configuração extensa. Abra Editar configuração para consultar.')
         await interaction.followup.send(content=f'Legacy Security • {section}\nAtivo: {settings["enabled"]} • Observação: {settings["observe"]}\n```json\n{text}\n```',
             view=SettingsPanel(self, interaction.user.id, section), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
@@ -268,7 +271,7 @@ class Automod(commands.GroupCog, group_name='automod', group_description='Modera
         settings = await self.repo.settings(interaction.guild.id)
         channel = interaction.guild.get_channel(settings['log_channel_id']) if settings['log_channel_id'] else None
         if not private_log_channel(interaction.guild, channel):
-            await respond(interaction, 'Configure um canal de registros privado em /automod config.', error=True)
+            await respond(interaction, 'Configure um canal de registros privado em /seguranca painel.', error=True)
             return
         me = interaction.guild.me
         if not settings['observe'] and not (me.guild_permissions.manage_messages and me.guild_permissions.moderate_members and me.guild_permissions.manage_roles):

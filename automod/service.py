@@ -12,11 +12,14 @@ from urllib.parse import unquote
 import discord
 import database
 from automod.classifier import Classifier
-from automod.cleanup import DeferredCleanup
-from automod.media import animated_media
+from protection.common.cleanup import DeferredCleanup
+from automod.media import animated_media, rich_message_text
 from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, safe_for_ai
 from security.audit import embed
-from security.policy import is_security_owner, sensitive
+from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, SecurityError
+from protection.common.actions import power_change, apply_power_change, apply_timeout, exempt
+from protection.common.coordination import coordinator
+from protection.common.runtime import accepts_automod
 
 log = logging.getLogger('legacianna.automod')
 ACTIONS = {'pending': 'Pendente de revisão', 'observed': 'Somente registro', 'warning': 'Advertência enviada',
@@ -70,7 +73,8 @@ class AutomodService:
         media_count, media_targets = animated_media(message)
         tracker = SpamTracker() if test else self.spam
         spam = tracker.check(message.guild.id, message.author.id, message.id, text, settings,
-            edited=edited, channel_id=message.channel.id, media_count=media_count)
+            edited=edited, channel_id=message.channel.id, media_count=media_count,
+            mention_everyone=getattr(message, 'mention_everyone', None))
         finding = content_finding(text, settings)
         if finding and finding.severity != 'light' and finding.source != 'review':
             return replace(finding, spam=spam is not None)
@@ -81,7 +85,9 @@ class AutomodService:
         link_exception = (message.author.id in settings['users'] or message.channel.id in settings['channels'] or
             getattr(message.channel, 'parent_id', None) in settings['channels'] or
             any(role.id in settings['roles'] for role in getattr(message.author, 'roles', [])))
-        targets = link_targets(text) + media_targets
+        targets = link_targets(rich_message_text(message)) + media_targets
+        if settings.get('_antiraid_block_links') and targets:
+            return Finding('links', 'light', 'Links temporariamente bloqueados pelo AntiRaid')
         if not link_exception and (any(not allowed_link(host, path, settings) for host, path in targets) or (media_count and not media_targets)):
             return Finding('links', 'light', 'GIF ou figurinha animada não autorizado' if media_count else 'Link não autorizado')
         if settings['ai_enabled']:
@@ -89,11 +95,14 @@ class AutomodService:
         return None
 
     async def process(self, message, *, edited=False):
-        if not message.guild or message.author.bot or message.webhook_id:
+        if not accepts_automod(message):
             return
         settings = await self.repo.settings(message.guild.id)
         if not settings['enabled']:
             return
+        antiraid = self.bot.get_cog('AntiRaid') if hasattr(self.bot, 'get_cog') else None
+        if antiraid and antiraid.ready:
+            settings = antiraid.service.moderation_settings(message.guild.id, settings)
         finding = await self.analyze(message, settings, edited=edited)
         if finding is None:
             return
@@ -149,7 +158,8 @@ class AutomodService:
         if last is None or (monotonic() - last[0] >= settings['window_seconds'] and (last[2] is None or last[2].ready)):
             return False
         spam = self.spam.check(message.guild.id, message.author.id, message.id, message.content,
-            settings, edited=edited, channel_id=message.channel.id, media_count=animated_media(message)[0])
+            settings, edited=edited, channel_id=message.channel.id, media_count=animated_media(message)[0],
+            mention_everyone=getattr(message, 'mention_everyone', None))
         if spam is None:
             return False
         content = content_finding(message.content, settings)
@@ -175,6 +185,16 @@ class AutomodService:
     async def finish_action(self, job):
         message, settings, finding, number, count, deletion = job
         async with self.locks[message.author.id % len(self.locks)]:
+            # Queued jobs must respect a mode change made after their detection.
+            current = await self.repo.settings(message.guild.id)
+            if not current['enabled'] or current['observe'] or finding.source == 'review':
+                settings = {**current, 'observe': True}
+                if isinstance(deletion, DeferredCleanup):
+                    deletion.cancel()
+                if hasattr(self.repo, 'mark_observed'):
+                    await self.repo.mark_observed(number)
+            else:
+                settings = current
             deleted, previous, applied = False, None, None
             containment = None
             action = 'observed'
@@ -192,18 +212,18 @@ class AutomodService:
                 if minutes:
                     action = 'timeout_failed'
                     try:
-                        target = await message.guild.fetch_member(message.author.id)
-                        previous = target.timed_out_until
-                        deadline = discord.utils.utcnow() + timedelta(minutes=minutes)
-                        me = message.guild.me
-                        if previous and previous >= deadline:
-                            action = 'timeout_preserved'
-                        elif (target.id != message.guild.owner_id and not target.guild_permissions.administrator and
-                              me.guild_permissions.moderate_members and me.top_role > target.top_role):
-                            await self.repo.plan_timeout(number, previous, deadline)
-                            await target.timeout(deadline, reason=f'Legacy Security • ocorrência {number}')
-                            applied = deadline
-                            action = 'timeout'
+                        async with coordinator(self.bot).actor(message.guild.id, message.author.id):
+                            target = await message.guild.fetch_member(message.author.id)
+                            previous = target.timed_out_until
+                            deadline = discord.utils.utcnow() + timedelta(minutes=minutes)
+                            async def before_timeout(current, until):
+                                await self.repo.plan_timeout(number, current, until)
+                            outcome = await apply_timeout(message.guild, target, message.guild.me, deadline,
+                                reason=f'Legacy Security • ocorrência {number}', before=before_timeout)
+                            if outcome == 'preserved':
+                                action = 'timeout_preserved'
+                            elif outcome == 'applied':
+                                applied, action = deadline, 'timeout'
                     except discord.HTTPException:
                         pass
                     except Exception as error:
@@ -229,8 +249,12 @@ class AutomodService:
             await self.send_log(message, settings, finding, number, action, deleted, containment=containment)
 
     async def contain_spammer(self, guild, user_id, number):
+        async with coordinator(self.bot).actor(guild.id, user_id):
+            return await self._contain_spammer(guild, user_id, number)
+
+    async def _contain_spammer(self, guild, user_id, number):
         result = {'status': 'completed', 'removed': [], 'blocked': [], 'failed': []}
-        if is_security_owner(guild, user_id):
+        if exempt(guild, user_id, self.bot.user.id, source='automod'):
             return {**result, 'status': 'owner_exempt'}
         bot_id = self.bot.user.id
         target, roles, me = await asyncio.gather(guild.fetch_member(user_id), guild.fetch_roles(), guild.fetch_member(bot_id))
@@ -245,20 +269,27 @@ class AutomodService:
         candidates = [role for role in roles if role.id in member_roles and sensitive(role)]
         removable = []
         for role in candidates:
-            if role.is_default() or role.managed or bot_top is None or role >= bot_top or not (permissions.administrator or permissions.manage_roles):
+            try:
+                if bot_top is None or max((r.position for r in roles if r.id in member_roles), default=0) >= bot_top.position:
+                    raise ValueError('hierarchy')
+                change = power_change(target, role, top=bot_top,
+                    can_manage=permissions.administrator or permissions.manage_roles, mask=SENSITIVE_MASK)
+            except (ValueError, SecurityError):
                 result['blocked'].append(role.id)
             else:
-                removable.append(role)
+                removable.append((role, change))
         if not candidates:
             return result
         await self.repo.record_containment(guild.id, user_id, number,
-            {**result, 'status': 'planned', 'planned': [role.id for role in removable]})
-        for role in sorted(removable, reverse=True):
+            {**result, 'status': 'planned', 'planned': [role.id for role, _ in removable],
+             'changes': [{'role_id': role.id, 'resource': change.resource, 'original': change.original,
+                          'applied': change.applied} for role, change in removable]})
+        for role, change in sorted(removable, key=lambda item: item[0].position, reverse=True):
             if is_security_owner(guild, user_id):
                 result['status'] = 'owner_exempt'
                 break
             try:
-                await target.remove_roles(role, reason=f'Legacy AutoMod • spam #{number}', atomic=True)
+                await apply_power_change(target, role, change, reason=f'Legacy AutoMod • spam #{number}')
                 result['removed'].append(role.id)
             except discord.HTTPException:
                 result['failed'].append(role.id)

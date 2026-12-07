@@ -1,0 +1,9 @@
+{
+  "guild_id": 1312940643793895465,
+  "template": "qUBprXShaCNH",
+  "roles_in_template": 70,
+  "channels_in_template": 71,
+  "mutations_executed": false,
+  "preflight": "blocked",
+  "reason": "Há cargos comuns acima ou na mesma posição do bot. Mova a Legacianna acima deles antes do reset."
+}
