@@ -109,7 +109,12 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await service.send_log(message, {'log_channel_id': 70}, Finding('spam', 'light', 'Flood de mensagens'),
                                1, 'timeout', True)
         self.channels[102].send.assert_awaited_once()
-        self.channels[101].send.assert_not_awaited()
+        self.channels[101].send.assert_awaited_once()
+        report = self.channels[101].send.await_args.kwargs['embed']
+        punishment = self.channels[102].send.await_args.kwargs['embed']
+        self.assertTrue(any(field.name == 'Ocorrência' and field.value == '1' for field in report.fields))
+        self.assertTrue(any(field.name == 'Ocorrência' and field.value == '1' for field in punishment.fields))
+        self.assertFalse(any(field.name == 'Mensagem excluída' for field in punishment.fields))
 
     async def test_selected_log_channels_are_not_locked_down(self):
         import test_antiraid as base

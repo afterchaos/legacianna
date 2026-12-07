@@ -14,7 +14,7 @@ import database
 from automod.classifier import Classifier
 from protection.common.cleanup import DeferredCleanup
 from automod.media import animated_media, rich_message_text
-from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, safe_for_ai
+from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, safe_for_ai, without_links
 from security.audit import embed
 from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, SecurityError
 from protection.common.actions import power_change, apply_power_change, apply_timeout, exempt
@@ -24,6 +24,7 @@ from protection.common.log_channels import private_log_channel, destination
 
 log = logging.getLogger('legacianna.automod')
 ACTIONS = {'pending': 'Pendente de revisão', 'observed': 'Somente registro', 'warning': 'Advertência enviada',
+    'deleted': 'Mensagem excluída sem punição',
     'warning_dm_failed': 'Advertência com mensagem privada indisponível', 'timeout': 'Timeout aplicado',
     'timeout_failed': 'Timeout não aplicado; revisar permissões e hierarquia', 'timeout_preserved': 'Timeout existente preservado'}
 CATEGORIES = {'credentials': 'Credenciais', 'privacy': 'Dados pessoais', 'custom': 'Palavra configurada',
@@ -68,7 +69,7 @@ class AutomodService:
         spam = tracker.check(message.guild.id, message.author.id, message.id, text, settings,
             edited=edited, channel_id=message.channel.id, media_count=media_count,
             mention_everyone=getattr(message, 'mention_everyone', None))
-        finding = content_finding(text, settings)
+        finding = content_finding(without_links(text), settings)
         if finding and finding.severity != 'light' and finding.source != 'review':
             return replace(finding, spam=spam is not None)
         if spam:
@@ -155,7 +156,7 @@ class AutomodService:
             mention_everyone=getattr(message, 'mention_everyone', None))
         if spam is None:
             return False
-        content = content_finding(message.content, settings)
+        content = content_finding(without_links(message.content), settings)
         if content and content.severity != 'light' and content.source != 'review':
             return False
         return self.continue_burst(message, spam, settings)
@@ -193,7 +194,8 @@ class AutomodService:
             action = 'observed'
             if not settings['observe']:
                 is_spam = finding.category == 'spam' or finding.spam
-                if is_spam:
+                link_spam = finding.category == 'spam' and finding.reason == 'Spam de links'
+                if is_spam and not link_spam:
                     try:
                         containment = await self.contain_spammer(message.guild, message.author.id, number)
                     except Exception as error:
@@ -201,7 +203,13 @@ class AutomodService:
                         containment = {'status': 'error', 'removed': [], 'blocked': [], 'failed': []}
                 minutes = (settings['severe_minutes'] if finding.severity in {'severe', 'critical'} else
                            settings['third_minutes'] if count >= 3 else settings['second_minutes'] if count >= 2 or is_spam else 0)
-                action = 'warning'
+                # A plain link is deletion-only, regardless of unrelated historical infractions.
+                plain_link = finding.category == 'links' and not finding.spam
+                if plain_link:
+                    minutes = 0
+                elif link_spam:
+                    minutes = settings['second_minutes']
+                action = 'deleted' if plain_link else 'warning'
                 if minutes:
                     action = 'timeout_failed'
                     try:
@@ -233,7 +241,7 @@ class AutomodService:
                         deleted = True
                     except discord.HTTPException:
                         pass
-                if not minutes:
+                if not minutes and not plain_link:
                     try:
                         await message.author.send(f'Legacy Security • advertência #{number}\n{finding.reason}. Evite novas infrações.', allowed_mentions=discord.AllowedMentions.none())
                     except discord.HTTPException:
@@ -296,22 +304,16 @@ class AutomodService:
         return result
 
     async def send_log(self, message, settings, finding, number, action, deleted, *, containment=None):
-        category = 'punicoes' if action.startswith('timeout') or containment and containment.get('removed') else 'mensagens'
-        channel_id, _ = await destination(self.bot, message.guild.id, category, settings['log_channel_id'])
-        channel = message.guild.get_channel(channel_id) if channel_id else None
-        if not private_log_channel(message.guild, channel) and channel_id != settings['log_channel_id']:
-            channel = message.guild.get_channel(settings['log_channel_id']) if settings['log_channel_id'] else None
-        if not private_log_channel(message.guild, channel):
-            log.warning('automod_log_unavailable guild=%s incident=%s', message.guild.id, number)
-            return
         priority = ' • REVISÃO PRIORITÁRIA' if finding.severity == 'critical' else ' • Revisão administrativa' if finding.severity == 'severe' else ''
         fields = [('Usuário', f'<@{message.author.id}> • `{message.author.id}`', False),
             ('Canal', f'<#{message.channel.id}>', True), ('Ocorrência', str(number), True),
             ('Categoria / gravidade', f'{CATEGORIES[finding.category]} / {SEVERITIES[finding.severity]}', True),
-            ('Resultado', f'{ACTIONS[action]} • exclusão: {"sim" if deleted else "não"}', False),
+            ('Resultado do filtro', 'Somente observação' if action == 'observed' else
+             'Mensagem excluída' if deleted else 'Exclusão não concluída', False),
             ('Origem', {'rules': 'Filtro local', 'ai': 'IA', 'review': 'Contexto exige revisão'}[finding.source], True),
             ('Data', discord.utils.format_dt(discord.utils.utcnow()), True),
             ('Mensagem excluída' if deleted else 'Mensagem analisada', message_preview(message.content, finding), False)]
+        punishment_fields = [*fields[:4], ('Medida', ACTIONS[action], False), ('Motivo', finding.reason, False)]
         if containment is not None:
             labels = {'owner_exempt': 'Proprietário isento da retirada de cargos.', 'completed': 'Retirada de cargos concluída.',
                 'partial': 'Contenção parcial; confira hierarquia, integrações e permissões.',
@@ -320,12 +322,29 @@ class AutomodService:
             for key, label in [('removed', 'Removidos'), ('blocked', 'Não removíveis'), ('failed', 'Falharam')]:
                 ids = containment[key]
                 description += f'\n{label} ({len(ids)}): ' + (', '.join(f'`{role_id}`' for role_id in ids[:12]) or 'nenhum')
-            fields.append(('Contenção por spam', description[:1024], False))
+            punishment_fields.append(('Contenção por spam', description[:1024], False))
+        await self._send_log_category(message, settings, number, 'mensagens',
+            embed('AutoMod • mensagem' + priority, finding.reason, fields=fields,
+                  critical=finding.severity == 'critical', warning=True))
+        has_containment = containment and (containment.get('removed') or containment.get('blocked')
+            or containment.get('failed') or containment['status'] in {'partial', 'error', 'audit_failed'})
+        if action != 'observed' and (action.startswith('timeout') or has_containment):
+            await self._send_log_category(message, settings, number, 'punicoes',
+                embed('AutoMod • punição', f'Ocorrência #{number} • {ACTIONS[action]}',
+                      fields=punishment_fields, warning=True))
+
+    async def _send_log_category(self, message, settings, number, category, card):
+        channel_id, _ = await destination(self.bot, message.guild.id, category, settings['log_channel_id'])
+        channel = message.guild.get_channel(channel_id) if channel_id else None
+        if not private_log_channel(message.guild, channel) and channel_id != settings['log_channel_id']:
+            channel = message.guild.get_channel(settings['log_channel_id']) if settings['log_channel_id'] else None
+        if not private_log_channel(message.guild, channel):
+            log.warning('automod_log_unavailable guild=%s incident=%s category=%s', message.guild.id, number, category)
+            return
         try:
-            await channel.send(embed=embed('Legacy Security' + priority, finding.reason, fields=fields,
-                critical=finding.severity == 'critical', warning=True), allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
-            log.warning('automod_log_failed guild=%s incident=%s', message.guild.id, number)
+            log.warning('automod_log_failed guild=%s incident=%s category=%s', message.guild.id, number, category)
 
     async def reverse(self, guild, actor_id, number):
         user_id = await database.pool.fetchval('SELECT user_id FROM automod_incidents WHERE guild_id=$1 AND id=$2', guild.id, number)

@@ -20,7 +20,7 @@ from security.policy import is_security_owner
 
 log = logging.getLogger('legacianna.automod')
 SECTIONS = {
-    'config': ['observe', 'ai_enabled', 'log_channel_id', *LIMITS],
+    'config': ['observe', 'ai_enabled', 'log_channel_id', *(key for key in LIMITS if key != 'link_count')],
     'filter': ['words'], 'links': ['domains', 'invites'],
     'exceptions': ['channels', 'roles', 'users'],
 }

@@ -12,13 +12,21 @@ from automod.matching import vocabulary
 
 DEFAULTS = dict(enabled=False, observe=True, ai_enabled=False, log_channel_id=None,
     flood_count=7, window_seconds=10, repeat_count=3, mention_count=6, broadcast_count=3,
-    emoji_count=20, link_count=4, repeated_chars=20, second_minutes=5,
+    emoji_count=20, link_count=3, repeated_chars=20, second_minutes=5,
     third_minutes=30, severe_minutes=30, history_days=30,
     words=[], domains=[], invites=[], channels=[], roles=[], users=[])
 LIMITS = dict(flood_count=(2, 100), window_seconds=(2, 120), repeat_count=(2, 30),
     mention_count=(1, 100), broadcast_count=(2, 20), emoji_count=(1, 200), link_count=(1, 50),
     repeated_chars=(5, 200), second_minutes=(1, 40320), third_minutes=(1, 40320),
     severe_minutes=(1, 40320), history_days=(1, 365))
+LINK_SPAM_COUNT = 3
+LINK_SPAM_WINDOW = 10
+LINK_PATTERN = re.compile(r'(?:https?://|www\.)[^\s<>]+|(?:[\w-]+\.)+[a-z]{2,63}(?::\d+)?(?:/[^\s<>]*)?', re.I)
+
+
+def without_links(text):
+    """URL paths/queries are not statements made by the member."""
+    return LINK_PATTERN.sub(' ', unicodedata.normalize('NFKC', text))
 HOMOGLYPHS = str.maketrans('аесорхуіјѕΑΒΕΖΗΙΚΜΝΟΡΤΥΧ', 'aecopxyijsABEZHIKMNOPTYX')
 LEET = str.maketrans({'0':'o', '1':'i', '3':'e', '4':'a', '5':'s', '7':'t', '@':'a', '$':'s'})
 RULE_WORDS = tuple(sorted(set(('vendo compro comprar vender troco venda vendendo comprando conta contas discord roblox '
@@ -82,7 +90,7 @@ def link_targets(text: str) -> list[tuple[str, str]]:
     text = re.sub(r'(?<=\w)\s*\.\s*(?=\w)', '.', text)
     text = re.sub(r'h\s*t\s*t\s*p\s*(s?)\s*:\s*/\s*/\s*', r'http\1://', text, flags=re.I)
     text = re.sub(r'hxxps?', 'https', text, flags=re.I)
-    candidates = re.findall(r'(?:https?://|www\.)[^\s<>]+|(?:[\w-]+\.)+[a-z]{2,63}(?::\d+)?(?:/[^\s<>]*)?', text, re.I)
+    candidates = LINK_PATTERN.findall(text)
     targets = []
     for candidate in candidates:
         try:
@@ -240,6 +248,24 @@ class SpamTracker:
         self.entries = OrderedDict()
         self.capacity = capacity
         self.mentions = MentionTracker(capacity=capacity)
+        self.link_entries = OrderedDict()
+
+    def link_spam(self, key, message_id, channel_id, units, now):
+        # Independent of historical infractions and old saved link_count/window settings.
+        records = self.link_entries.pop(key, deque(maxlen=100))
+        while records and now - records[0][0] > LINK_SPAM_WINDOW:
+            records.popleft()
+        previous = next((index for index, row in enumerate(records) if row[1] == message_id), None)
+        if previous is not None:
+            row = records[previous]
+            records[previous] = (row[0], message_id, channel_id, max(row[3], units))
+        elif units:
+            records.append((now, message_id, channel_id, units))
+        if records:
+            self.link_entries[key] = records
+        while len(self.link_entries) > self.capacity:
+            self.link_entries.popitem(last=False)
+        return units > 0 and sum(row[3] for row in records) >= LINK_SPAM_COUNT
 
     def check(self, guild_id, user_id, message_id, text, settings, *, edited=False, now=None, channel_id=None, media_count=0, mention_everyone=None):
         now = monotonic() if now is None else now
@@ -254,6 +280,7 @@ class SpamTracker:
         fingerprint = normalize(text).strip()
         digest = hashlib.blake2b(fingerprint.encode('utf-8'), digest_size=16).digest()
         link_units = len(link_targets(text)) + media_count
+        link_spam = self.link_spam(key, message_id, channel_id, link_units, now)
         if not edited and not any(item[1] == message_id for item in records):
             records.append((now, message_id, digest, channel_id, link_units))
         elif edited:
@@ -268,10 +295,17 @@ class SpamTracker:
             (not edited and len(records) >= settings['flood_count'], 'Flood de mensagens'),
             (not edited and bool(fingerprint) and sum(item[2] == digest for item in records) >= settings['repeat_count'], 'Mensagens repetidas'),
             (len(re.findall(r'<a?:\w+:\d+>|[\U0001F000-\U0001FAFF\u2600-\u27BF]', text)) >= settings['emoji_count'], 'Emojis excessivos'),
-            (link_units > 0 and max(link_units, sum(item[4] for item in records)) >= settings['link_count'], 'Spam de links'),
             (bool(re.search(r'(.)\1{' + str(settings['repeated_chars'] - 1) + r',}', fingerprint)), 'Caracteres repetidos'),
         ]
-        return mention or next((Finding('spam', 'light', reason) for match, reason in checks if match), None)
+        if mention:
+            return mention
+        if link_spam:
+            return Finding('spam', 'light', 'Spam de links')
+        # Link messages have their own threshold; repeat/character limits must
+        # not turn the first or second normal URL into an immediate timeout.
+        if link_units:
+            return None
+        return next((Finding('spam', 'light', reason) for match, reason in checks if match), None)
 
     def cleanup_targets(self, guild_id, user_id, message_id, reason):
         if reason == 'Menções globais repetidas':
@@ -283,7 +317,7 @@ class SpamTracker:
             digest = next((record[2] for record in records if record[1] == message_id), None)
             return [(record[3], record[1]) for record in records if record[2] == digest]
         if reason == 'Spam de links':
-            return [(record[3], record[1]) for record in records if record[4] > 0]
+            return [(row[2], row[1]) for row in self.link_entries.get((guild_id, user_id), ())]
         return []
 
 

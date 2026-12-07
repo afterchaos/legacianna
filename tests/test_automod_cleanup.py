@@ -185,7 +185,7 @@ class FloodPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.cog.enqueue(message)
         await self.drain()
         self.assertFalse(self.channels[3].messages)
-        self.cog.service.contain_spammer.assert_awaited_once()
+        self.cog.service.contain_spammer.assert_not_awaited()
         self.member.timeout.assert_awaited_once()
         self.assertEqual(len(self.repo.records), 1)
 

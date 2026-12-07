@@ -55,7 +55,7 @@ class AutomodRepository:
                 if number is None:
                     return None
                 count = await connection.fetchval("SELECT count(*) FROM automod_incidents WHERE guild_id=$1 AND user_id=$2 "
-                    "AND severity='light' AND NOT observed AND reverted_at IS NULL AND created_at >= now()-($3 * interval '1 day')",
+                    "AND severity='light' AND category<>'links' AND NOT observed AND reverted_at IS NULL AND created_at >= now()-($3 * interval '1 day')",
                     message.guild.id, message.author.id, settings['history_days'])
                 return number, count
 

@@ -126,7 +126,7 @@ Inclua IDs numéricos. Um canal liberado também libera suas threads.
 | `repeat_count` | 3 | 2–30 mensagens iguais na janela |
 | `mention_count` | 6 | 1–100 menções por mensagem |
 | `emoji_count` | 20 | 1–200 emojis por mensagem |
-| `link_count` | 4 | 1–50 links/GIFs, somados na janela configurada ou em uma única mensagem |
+| `link_count` | 3 | Campo legado de compatibilidade; a regra atual é fixa em 3 links/GIFs em 10 segundos e não usa esse campo salvo |
 | `repeated_chars` | 20 | 5–200 caracteres iguais seguidos |
 | `second_minutes` | 5 | 1–40320 minutos; timeout inicial por spam e segunda infração leve |
 | `third_minutes` | 30 | 1–40320 minutos; terceira infração leve e posteriores |
@@ -144,12 +144,11 @@ Stickers nativos do Discord, estáticos ou animados (PNG/APNG/Lottie/GIF), não 
 Imagens comuns também não são bloqueadas por essa regra. GIF sem origem
 identificável exige exceção por canal, cargo ou usuário.
 
-O limite `link_count` soma mídias e links diferentes enviados pelo mesmo membro
-em qualquer canal, dentro de `window_seconds`. O padrão é **4 em 10 segundos**.
+O contador de links tem janela própria: **3 links/GIFs em 10 segundos**, por membro e servidor, somados entre canais. Três links em uma mensagem também atingem o limite. A janela não depende de `window_seconds` nem dos valores antigos de `link_count`.
+Um ou dois links não autorizados são apenas apagados, sem mensagem privada, timeout ou retirada de cargos, mesmo que haja histórico de outras infrações. Links isolados não entram na progressão das demais infrações leves. Ao atingir três, o timeout usa `second_minutes` (5 minutos por padrão), sem retirar cargos pelo simples spam de links. Filtros de conteúdo grave e abuso real de menções continuam independentes.
 Não depende de repetir o mesmo endereço. Domínios liberados e exceções de links
 continuam sujeitos a esse limite. Uma URL e o embed do mesmo GIF contam uma vez.
-Ao atingir o limite, a limpeza inclui as mensagens com links/GIFs daquela janela,
-respeitando a prioridade de retirada de cargos e timeout. Edições do mesmo ID
+Ao atingir o limite, a limpeza inclui as mensagens com links/GIFs daquela janela após a tentativa de timeout. Edições do mesmo ID
 atualizam a contagem sem adicionar outra mensagem, incluindo embeds e anexos
 que aparecem após o envio. `/seguranca teste area:mensagens` continua aceitando apenas texto;
 metadados de GIFs são verificados no fluxo real de mensagens.
@@ -221,7 +220,7 @@ mesmo com IA, textos inconclusivos exigem revisão humana. Comece em observaçã
 
 ## Punições, logs e reversão
 
-Primeira infração leve: exclusão e advertência por mensagem privada. Segunda:
+Exceto links, a primeira infração leve gera exclusão e advertência por mensagem privada. Segunda:
 exclusão e timeout de cinco minutos. Terceira e posteriores: trinta minutos.
 Para spam confirmado, a contenção tem prioridade: tentativa de retirar os cargos
 sensíveis, seguida de tentativa de timeout já na primeira rajada (`second_minutes`,
@@ -233,11 +232,13 @@ Críticas recebem destaque de **REVISÃO PRIORITÁRIA** no canal privado.
 Falhas de exclusão, mensagem privada e timeout aparecem separadamente no resultado.
 Timeouts existentes mais longos são preservados.
 
-Quando o antispam confirma uma infração, o bot também tenta retirar todos os cargos
+Nos demais tipos de spam, o bot também tenta retirar todos os cargos
 do autor com Administrador, Gerenciar cargos/servidor/canais/webhooks, Banir membros,
 Expulsar membros, Moderar membros ou Mencionar everyone. Administradores e exceções
 de links continuam sujeitos à retirada. Somente o dono do servidor e os IDs de
 `SECURITY_OWNER_IDS` ficam isentos da retirada de cargos.
+
+Todo relatório de detecção e exclusão vai para **Mensagens e filtros**, mesmo quando houve timeout. Quando existe punição, tentativa de timeout ou contenção de poderes, **Punições** recebe um registro separado, com o mesmo número de ocorrência e os resultados da medida. O conteúdo da mensagem não é duplicado no registro de punição. Uma falha na entrega do relatório não impede a tentativa de entregar a punição no outro canal.
 
 A contenção funciona somente com o módulo ativo e fora do modo de observação.
 Aplica-se aos limites configurados de flood, repetição, links, menções, emojis e

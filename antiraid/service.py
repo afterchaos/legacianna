@@ -88,7 +88,7 @@ class AntiRaidService(QuarantineService):
             return settings
         result = dict(settings)
         if config['strict_spam']:
-            for key, limit in dict(flood_count=4, repeat_count=2, link_count=2).items():
+            for key, limit in dict(flood_count=4, repeat_count=2).items():
                 result[key] = min(result[key], limit)
         if config['restrict_mentions']:
             result['mention_count'] = min(result['mention_count'], 3)

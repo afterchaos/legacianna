@@ -1,6 +1,8 @@
 # Central de segurança
 
-A versão `2026-12-07-security-v6` reúne a configuração em `/seguranca`. Os motores continuam especializados: AutoMod cuida das mensagens de pessoas; AntiRaid contém ataques e destruição; a proteção administrativa cuida de cargos protegidos, autorizações e timeouts abusivos.
+A versão `2026-12-07-security-v7` reúne a configuração em `/seguranca`. Os motores continuam especializados: AutoMod cuida das mensagens de pessoas; AntiRaid contém ataques e destruição; a proteção administrativa cuida de cargos protegidos, autorizações e timeouts abusivos.
+
+Links não autorizados isolados são apenas apagados. Timeout por links exige **3 links em uma janela de 10 segundos**, independentemente de histórico antigo ou de limites antigos salvos. O spam de links não retira cargos. Conteúdo grave e abuso de menções seguem regras próprias.
 
 Na versão v5, flood e spam comuns, inclusive de várias pessoas, não disparam lockdown. Rajadas individuais geram contenção local; lockdown automático exige ataque estrutural auditado ou forte coordenação de abusadores de menções em vários canais. ALERTA não coloca novos membros em quarentena. Lockdown manual permanece disponível.
 
@@ -23,8 +25,8 @@ Em `/seguranca painel`, clique em **Canais de logs**. Escolha a categoria, selec
 
 | Categoria | Conteúdo | Exemplo de canal |
 | --- | --- | --- |
-| Mensagens e filtros | Infrações, links, palavras e observações do AutoMod | `logs-mensagens` |
-| Punições e retirada de poderes | Timeouts e resultados da contenção | `logs-punicoes` |
+| Mensagens e filtros | Relatório da infração e exclusão, inclusive quando houve punição | `logs-mensagens` |
+| Punições e retirada de poderes | Registro separado da medida, com a mesma ocorrência e sem repetir o conteúdo | `logs-punicoes` |
 | Cargos e administração | Cargos protegidos, concessões, remoções e autorizações | `logs-cargos` |
 | Alertas de raid e lockdown | Níveis de ameaça e contenção do servidor | `logs-antiraid` |
 | Quarentena e liberações | Isolamento e liberação de membros | `logs-quarentena` |

@@ -96,9 +96,9 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_distinct_allowed_links_trigger_window_spam(self):
         settings = {**self.settings, 'domains': ['example.test']}
-        for number in range(1, 5):
+        for number in range(1, 4):
             finding = await self.service.analyze(self.message(id=number, content=f'https://example.test/{number}'), settings)
-            if number < 4:
+            if number < 3:
                 self.assertIsNone(finding)
             else:
                 self.assertEqual((finding.category, finding.reason), ('spam', 'Spam de links'))
@@ -124,6 +124,6 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
 
     def test_link_spam_window_expires(self):
         tracker = SpamTracker()
-        for number in (1, 2, 3):
+        for number in (1, 2):
             self.assertIsNone(tracker.check(10, 2, number, f'https://example.test/{number}', self.settings, now=number))
         self.assertIsNone(tracker.check(10, 2, 4, 'https://example.test/4', self.settings, now=30))

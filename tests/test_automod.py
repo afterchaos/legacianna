@@ -197,7 +197,8 @@ class MemoryRepository:
             return None
         self.number += 1
         self.records[message.id] = dict(number=self.number, finding=finding, observed=settings['observe'], action='pending')
-        return self.number, sum(not row['observed'] and row['finding'].severity == 'light' for row in self.records.values())
+        return self.number, sum(not row['observed'] and row['finding'].severity == 'light'
+                                and row['finding'].category != 'links' for row in self.records.values())
 
     async def plan_timeout(self, number, previous, deadline):
         pass
@@ -320,11 +321,11 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service.process(message, edited=True)
         self.service.contain_spammer.assert_awaited_once()
 
-    async def test_link_exceptions_do_not_exempt_role_containment(self):
+    async def test_link_bursts_do_not_remove_roles(self):
         self.containment_fixture()
         self.repo.config['roles'] = [21]
         await self.service.process(self.message(text='https://example.test ' * 4))
-        self.assertEqual(self.target.remove_roles.await_count, 2)
+        self.target.remove_roles.assert_not_awaited()
 
     async def test_containment_log_lists_removed_and_blocked_roles(self):
         channel = NS(send=AsyncMock())
@@ -340,7 +341,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_spam_cannot_hide_behind_links_or_custom_words(self):
         self.repo.config.update(words=['proibido'], link_count=2)
-        for text in ['proibido ' + '😀' * 20, 'evil.test ' * 2]:
+        for text in ['proibido ' + '😀' * 20, 'evil.test ' * 3]:
             finding = await self.service.analyze(self.message(text=text), self.repo.config)
             self.assertEqual(finding.category, 'spam')
         finding = await self.service.analyze(self.message(text='senha=fake-secret ' + '😀' * 20), self.repo.config)
@@ -357,14 +358,15 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.records[1]['action'], 'observed')
 
     async def test_progression_and_duplicate(self):
-        first = self.message()
+        self.repo.config['words'] = ['proibido']
+        first = self.message(text='proibido assunto um')
         await asyncio.gather(self.service.process(first), self.service.process(first))
         first.delete.assert_awaited_once()
         self.target.send.assert_awaited_once()
-        await self.service.process(self.message(2))
+        await self.service.process(self.message(2, text='proibido assunto dois'))
         deadline = self.target.timeout.await_args.args[0]
         self.assertAlmostEqual((deadline - discord.utils.utcnow()).total_seconds(), 300, delta=3)
-        await self.service.process(self.message(3))
+        await self.service.process(self.message(3, text='proibido assunto tres'))
         deadline = self.target.timeout.await_args.args[0]
         self.assertAlmostEqual((deadline - discord.utils.utcnow()).total_seconds(), 1800, delta=3)
         self.assertEqual(len(self.repo.records), 3)
