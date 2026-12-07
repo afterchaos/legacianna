@@ -14,7 +14,7 @@ from antinuke.service import AntiNukeService
 from antinuke.snapshots import Snapshots, sanitize, guild_data, role_data
 from antinuke.restore import SnapshotRestore
 from cogs.antinuke import AntiNuke
-from cogs.ui.security.antinuke import ConfigPanel, AuthorizationPanel, LimitsPanel, Confirm
+from cogs.ui.security.administration import ConfigPanel, AuthorizationPanel, LimitsPanel, Confirm
 from protection.common.runtime import structural_owner
 from protection.common.log_channels import category_for, CATEGORIES
 from security.policy import SecurityError, SENSITIVE_MASK
@@ -232,20 +232,20 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         webhook=NS(guild_id=10,user=NS(id=77),delete=AsyncMock())
         self.bot.fetch_webhook=AsyncMock(return_value=webhook)
         self.guild.fetch_member.return_value=NS(id=99)
-        with patch('antinuke.service.coordinator',return_value=NS(actor=unlocked)),self.assertRaises(SecurityError):
+        with patch('security.administration.service.coordinator',return_value=NS(actor=unlocked)),self.assertRaises(SecurityError):
             await self.service.effect(self.guild,2,42,'webhook',123)
         webhook.delete.assert_not_awaited()
 
     async def test_optional_kick_never_targets_a_person_or_above_hierarchy(self):
         self.guild.fetch_member.side_effect=[NS(id=99,top_role=5),NS(id=3,top_role=1,bot=False,kick=AsyncMock())]
-        with patch('antinuke.service.coordinator',return_value=NS(actor=unlocked)),self.assertRaises(SecurityError):
+        with patch('security.administration.service.coordinator',return_value=NS(actor=unlocked)),self.assertRaises(SecurityError):
             await self.service.effect(self.guild,2,42,'kick',3)
 
     async def test_unlock_preserves_other_module_claim(self):
         raid=NS(ready=True,service=NS(locks=[asyncio.Lock() for _ in range(64)],transition=AsyncMock()),
             repo=NS(guard=unlocked,state=AsyncMock(return_value={'level':3,'manual':False}),settings=AsyncMock()))
         self.bot.get_cog=lambda name:raid
-        with patch('antinuke.service.lockdown.release',new=AsyncMock()) as release,patch('antinuke.service.lockdown.claims',new=AsyncMock(side_effect=[[{'source':'antinuke'},{'source':'antiraid'}],[{'source':'antiraid'}]])):
+        with patch('security.administration.service.lockdown.release',new=AsyncMock()) as release,patch('security.administration.service.lockdown.claims',new=AsyncMock(side_effect=[[{'source':'antinuke'},{'source':'antiraid'}],[{'source':'antiraid'}]])):
             self.assertFalse(await self.service.unlock(self.guild))
         release.assert_awaited_once_with(10,'antinuke')
         raid.service.transition.assert_not_awaited()
@@ -253,7 +253,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_unlock_without_own_claim_does_not_unlock_antiraid(self):
         raid=NS(ready=True,service=NS(locks=[asyncio.Lock() for _ in range(64)],transition=AsyncMock()),repo=NS(guard=unlocked))
         self.bot.get_cog=lambda name:raid
-        with patch('antinuke.service.lockdown.claims',new=AsyncMock(return_value=[])),patch('antinuke.service.lockdown.release',new=AsyncMock()) as release:
+        with patch('security.administration.service.lockdown.claims',new=AsyncMock(return_value=[])),patch('security.administration.service.lockdown.release',new=AsyncMock()) as release:
             self.assertFalse(await self.service.unlock(self.guild))
         release.assert_not_awaited()
         raid.service.transition.assert_not_awaited()
@@ -263,7 +263,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         raid=NS(ready=True,service=NS(locks=[asyncio.Lock() for _ in range(64)],transition=AsyncMock(return_value=state)),
             repo=NS(guard=unlocked,state=AsyncMock(return_value=state),settings=AsyncMock()))
         self.bot.get_cog=lambda name:raid
-        with patch('antinuke.service.lockdown.claims',new=AsyncMock(side_effect=[[dict(source='antinuke',incident_id='42',requested_by=1)],[]])),patch('antinuke.service.lockdown.release',new=AsyncMock()),patch('antinuke.service.lockdown.claim',new=AsyncMock()) as claim:
+        with patch('security.administration.service.lockdown.claims',new=AsyncMock(side_effect=[[dict(source='antinuke',incident_id='42',requested_by=1)],[]])),patch('security.administration.service.lockdown.release',new=AsyncMock()),patch('security.administration.service.lockdown.claim',new=AsyncMock()) as claim:
             with self.assertRaises(SecurityError):
                 await self.service.unlock(self.guild)
         claim.assert_awaited_once_with(10,'antinuke','42',1)
@@ -332,7 +332,7 @@ class BackupTests(unittest.IsolatedAsyncioTestCase):
         self.cog.repo.save_backup.assert_not_awaited()
 
     async def test_lockdown_or_queue_gap_blocks_healthy_backup(self):
-        with patch('antinuke.snapshots.claims',new=AsyncMock(return_value=[{'source':'antinuke'}])),self.assertRaises(SecurityError):
+        with patch('protection.recovery.snapshots.claims',new=AsyncMock(return_value=[{'source':'antinuke'}])),self.assertRaises(SecurityError):
             await Snapshots(self.cog).healthy(self.guild)
         self.cog.overflow[10]=discord.utils.utcnow()
         with self.assertRaises(SecurityError):
@@ -401,7 +401,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_queue_is_bounded_on_attack(self):
         cog=AntiNuke(NS())
         cog.ready=True
-        with patch('cogs.antinuke.log.error'):
+        with patch('cogs.security_administration.log.error'):
             for n in range(1500):
                 await cog.on_audit_log_entry_create(entry(number=n))
         self.assertEqual(cog.queue.qsize(),1000)

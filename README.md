@@ -24,16 +24,17 @@ credenciais ficam no `.env`. Mantenha somente uma instância com o mesmo token.
 
 | Comando | Uso |
 | --- | --- |
-| `/seguranca configurar` | Escolher canais e cargo de quarentena pelos seletores |
-| `/seguranca painel` | Mensagens, AntiRaid, cargos, filtros e limites |
-| `/seguranca modo` | Desligado, observar ou proteger, por área ou globalmente |
-| `/seguranca status` | Modos, pendências, filas e incidente |
+| `/seguranca painel` | Entrada principal: escolha uma área e sua ação em dois menus |
+| `/seguranca status` | Resumo; `detalhado:True` mostra informações técnicas |
+| `/seguranca historico` | Consulta rápida de ocorrências |
+| `/seguranca emergencia` | Contenção e revisão da emergência compartilhada |
 | `/seguranca recuperacao` | Recuperação com origem explícita: backup real ou reset pelo template |
+| `/seguranca filtro` | Importação de filtros por arquivo |
 | `+sincronizar` | Atualizar comandos neste servidor; exclusivo de proprietários do Security |
 
 Atualização: aplique [007_protection_modes.sql](migrations/007_protection_modes.sql) e [008_log_channels.sql](migrations/008_log_channels.sql), reinicie e use `+sincronizar`. Em `/seguranca painel` → **Canais de logs**, escolha destinos privados para mensagens, punições, cargos, AntiRaid, quarentena, recuperação e sistema. Consulte o [guia da central de segurança](docs/SEGURANCA.md) para os detalhes.
 
-Para configurar: escolha canais e cargo no assistente, confira os limites e selecione o modo.
+Abra `/seguranca painel`. As áreas são Proteção, Configurações, Recuperação, Emergência, Membros e cargos e Histórico. Modos e configurações ficam dentro dos menus; `/antinuke`, `/seguranca modo`, `/seguranca configurar`, `/seguranca quarentena` e `/seguranca teste` não são mais entradas públicas. O canal geral de registros pode ser configurado sem criar quarentena. Backups automáticos são configurados em Recuperação e continuam funcionando quando a detecção administrativa é desligada.
 O padrão é 5 cargos alterados em 15 segundos por responsável, somando dar e tirar.
 Ao atingir o limite, o bot tenta remover do responsável os cargos com Administrador
 ou Gerenciar cargos e desfazer concessões recentes. Apenas cargos protegidos seguros
@@ -52,10 +53,11 @@ a retirada dos cargos de poder, sem esperar pelo limite em massa.
 | --- | --- |
 | `cogs/` | Funcionalidades e comandos do bot |
 | `security/` | Fiscalização, proteção de cargos e registros de segurança |
+| `security/administration/` | Detecção de abuso administrativo e suas autorizações |
 | `automod/` | Análise de conteúdo, spam e infrações individuais |
 | `antiraid/` | Detecção de ataques, urgência, lockdown e quarentena |
-| `protection/common/` | Contenção, timeout, limpeza e coordenação compartilhados |
-| `protection/recovery/` | Planejamento, execução, journal e persistência da reconstrução |
+| `protection/common/` | Contenção, journal, emergência, timeout, limpeza e coordenação compartilhados |
+| `protection/recovery/` | Snapshots reais, restauração diferencial e reconstrução por template |
 | `cogs/ui/security/` | Assistente, seletores, formulários e painel unificado |
 | `ai/` | Integração da IA e conhecimento |
 | `utils/` | Funções compartilhadas |
@@ -88,8 +90,8 @@ A reconstrução automática usa a cópia fixa do template `qUBprXShaCNH` e exig
 
 ## AntiNuke — Módulo 06
 
-Ataques administrativos, contenção de poderes perigosos e backups reais da estrutura ficam em `/antinuke`. Acesse também **AntiNuke e backups reais** em `/seguranca painel`. Quando ativo em proteção, o AntiNuke assume a detecção estrutural e suspende o reset automático pelo template; o AntiRaid mantém entradas e spam coordenado, e o Role Guard mantém as autorizações individuais.
+As funções do antigo AntiNuke foram incorporadas à central. A proteção administrativa fica em **Proteção**, autorizações em **Membros e cargos**, e snapshots/restauração em **Recuperação**. Não há grupo público `/antinuke`. O detector administrativo assume ataques estruturais quando ativo; entradas e ataques coordenados mantêm suas regras, e o Role Guard mantém as autorizações individuais.
 
-O modo global `/seguranca modo area:todos` inclui AntiNuke disponível. Seus atalhos compartilham a mesma configuração da central. A emergência tem uma única área de controles; backup e template são escolhidos por `origem` em `/seguranca recuperacao`, evitando misturar restauração de cópia real com reset destrutivo.
+No painel, escolha Proteção → Alterar modo e selecione uma área ou todas. A emergência tem uma única área de controles; backup e template são apresentados como operações diferentes. Serviços e imports históricos são preservados para compatibilidade com o banco existente.
 
-Aplique manualmente [009_antinuke.sql](migrations/009_antinuke.sql), configure os registros e crie um backup saudável. Ative com `/antinuke enable observar:False` e confirme. O módulo começa desligado; restaurações diferenciais exigem prévia e confirmação em `/seguranca recuperacao origem:backup`. Instruções, comandos, limites, permissões e arquivos estão em [docs/ANTINUKE.md](docs/ANTINUKE.md). Nenhum deploy ou mudança no servidor oficial é realizado por esta implementação.
+Aplique manualmente [009_antinuke.sql](migrations/009_antinuke.sql) caso ainda não esteja aplicada. Configure os registros e modos no painel. Crie um backup saudável em Recuperação antes de restaurar. Instruções atuais estão em [docs/SEGURANCA.md](docs/SEGURANCA.md); detalhes internos e compatibilidade em [docs/ANTINUKE.md](docs/ANTINUKE.md). Esta reorganização não exige migration adicional nem executa deploy.

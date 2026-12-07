@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from time import monotonic
 
 import database
+from protection.common.journal import ActionJournal
 from antiraid.rules import DEFAULTS, validate
 from security.policy import SecurityError
 
@@ -16,7 +17,7 @@ def decoded(value):
     return json.loads(value) if isinstance(value, str) else value
 
 
-class AntiRaidRepository:
+class AntiRaidRepository(ActionJournal):
     def __init__(self):
         self.cache = OrderedDict()
         self.guard_slots = asyncio.Semaphore(2)
@@ -42,10 +43,6 @@ class AntiRaidRepository:
             "AND table_name=ANY($1::text[])", ['antiraid_settings', 'antiraid_incidents', 'antiraid_state',
                                            'antiraid_quarantine', 'antiraid_snapshots']))
 
-    @asynccontextmanager
-    async def actor_guard(self, guild_id, user_id):
-        # Compatibility hook: ActionCoordinator now owns the shared cross-module lock.
-        yield
 
     async def settings(self, guild_id):
         cached = self.cache.get(guild_id)
@@ -99,33 +96,14 @@ class AntiRaidRepository:
     async def history(self, guild_id):
         return await self.db.fetch('SELECT * FROM antiraid_incidents WHERE guild_id=$1 ORDER BY id DESC LIMIT 10', guild_id)
 
-    async def snapshot(self, guild_id, scope, resource, channel_id, target_id, original, applied):
-        row = await self.db.fetchrow('INSERT INTO antiraid_snapshots(guild_id,scope,resource,channel_id,target_id,original,applied) '
-            'VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) ON CONFLICT(guild_id,scope,resource,channel_id,target_id) '
-            'DO NOTHING RETURNING *', guild_id, scope, resource, channel_id, target_id, json.dumps(original), json.dumps(applied))
-        return dict(row) if row else None
 
-    async def snapshots(self, guild_id, scope):
-        rows = await self.db.fetch("SELECT * FROM antiraid_snapshots WHERE guild_id=$1 AND scope=$2 "
-            "AND status IN ('pending','applied','failed','conflict') ORDER BY id DESC", guild_id, scope)
-        return [dict(row) for row in rows]
 
-    async def mark(self, number, status, error=None):
-        await self.db.execute('UPDATE antiraid_snapshots SET status=$2,error=$3,updated_at=now() WHERE id=$1', number, status, error)
 
-    async def action(self, guild_id, scope, resource, channel_id, target_id):
-        return await self.db.fetchrow('SELECT * FROM antiraid_snapshots WHERE guild_id=$1 AND scope=$2 '
-            'AND resource=$3 AND channel_id=$4 AND target_id=$5', guild_id, scope, resource, channel_id, target_id)
 
     async def attacker_timeouts(self, guild_id, user_id):
         return await self.db.fetch("SELECT * FROM antiraid_snapshots WHERE guild_id=$1 AND target_id=$2 "
             "AND resource='attacker_timeout' AND status IN ('applied','pending','failed') ORDER BY id DESC", guild_id, user_id)
 
-    async def record_attacker(self, guild_id, user_id, incident_id, details):
-        from protection.common.coordination import correlation
-        await self.db.execute('INSERT INTO security_logs(guild_id,executor_id,target_id,action,details) '
-            "VALUES($1,NULL,$2,'antiraid_attacker_containment',$3::jsonb)", guild_id, user_id,
-            json.dumps({'incident_id': incident_id, 'correlation_id': correlation.get(), **details}))
 
     async def attach_emergency(self, guild_id, actor_id, token, incident_id):
         await self.db.execute('UPDATE antiraid_snapshots AS s SET scope=$3 WHERE s.guild_id=$1 AND s.scope=$2 '

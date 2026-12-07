@@ -78,7 +78,7 @@ class SettingsModal(discord.ui.Modal, title='Legacy Security • AntiRaid'):
                     if any(changes.get(key,current[key]) != current[key] for key in ('channel_delete_count','channel_create_count','destructive_window')):
                         from protection.common.runtime import structural_owner
                         if await structural_owner(self.cog.bot, interaction.guild.id) == 'antinuke':
-                            raise SecurityError('A proteção administrativa está no AntiNuke. Ajuste /antinuke limits; estes limites são apenas fallback.')
+                            raise SecurityError('A proteção administrativa está responsável pela estrutura. Ajuste os limites em Segurança → Proteção; estes limites são apenas fallback.')
                     if self.section == 'recovery' and merged['recovery_enabled']:
                         if not current['recovery_enabled']:
                             from protection.common.runtime import structural_owner

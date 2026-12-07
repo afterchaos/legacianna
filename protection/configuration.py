@@ -109,7 +109,7 @@ class ProtectionConfiguration:
             if nuke:
                 settings = {**await nuke.repo.settings(guild.id), **changes.get('antinuke', {})}
                 if settings['enabled'] and not settings['observe']:
-                    raise SecurityError('O AntiNuke está protegendo a estrutura. Ajuste /antinuke limits; os limites estruturais do AntiRaid são apenas fallback.')
+                    raise SecurityError('A proteção administrativa está responsável pela estrutura. Ajuste seus limites no painel; os limites estruturais de entradas são apenas fallback.')
         if any(key in anti_changes and anti_changes[key] != current['antiraid'][key]
                for key in ('quarantine_role_id', 'verification_channel_id')):
             if await anti.repo.active_quarantines(guild.id):
@@ -121,10 +121,11 @@ class ProtectionConfiguration:
                 nuke = self.optional().get(area)
                 if nuke is None:
                     raise SecurityError('AntiNuke indisponível. Confira a migration 009 e reinicie.')
-                from antinuke.rules import validate as validate_antinuke
+                from security.administration.rules import validate as validate_antinuke
                 merged = {**current.get(area, await nuke.repo.settings(guild.id)), **values}
                 validate_antinuke(merged)
-                if merged['enabled']:
+                backup_only = bool(values) and set(values) <= {'backup_enabled', 'backup_interval', 'backup_retention'}
+                if merged['enabled'] and not backup_only:
                     await nuke.validate_activation(guild, merged,
                         role_settings={**current['cargos'], **changes.get('cargos', {})})
                 continue
@@ -180,9 +181,12 @@ class ProtectionConfiguration:
                             guild.id, json.dumps(value) if key == 'log_channels' else value)
                 else:
                     table = {'mensagens': 'automod_settings', 'antiraid': 'antiraid_settings', 'antinuke': 'antinuke_settings'}[area]
+                    saved = dict(values)
+                    if area == 'antinuke' and 'enabled' in values and 'backup_enabled' not in saved:
+                        saved['backup_enabled'] = current.get(area, {}).get('backup_enabled', False)
                     await connection.execute(f'INSERT INTO {table}(guild_id,settings) VALUES($1,$2::jsonb) '
                         f'ON CONFLICT(guild_id) DO UPDATE SET settings={table}.settings || EXCLUDED.settings,updated_at=now()',
-                        guild.id, json.dumps(values))
+                        guild.id, json.dumps(saved))
             await cogs['cargos'].repo.log(connection, guild.id, actor.id, 'protection_config',
                 details={'before': {area: {key: current.get(area, {}).get(key) for key in values} for area, values in changes.items()},
                          'after': changes, 'result': 'success'})
@@ -229,10 +233,10 @@ class ProtectionConfiguration:
                     anti.service.detectors.pop(guild.id, None)
 
     async def set_mode(self, guild, actor, mode, area='todos'):
-        if mode not in {'desligado', 'observar', 'proteger'} or area not in (*AREAS, *OPTIONAL_AREAS, 'todos'):
+        if mode not in {'desligado', 'observar', 'proteger'} or area not in (*AREAS, *OPTIONAL_AREAS, 'todos', 'administracao'):
             raise SecurityError('Modo ou área inválidos.')
         values = dict(enabled=mode != 'desligado', observe=mode == 'observar')
-        selected = (*AREAS, *self.optional()) if area == 'todos' else [area]
+        selected = (*AREAS, *self.optional()) if area == 'todos' else ('cargos', 'antinuke') if area == 'administracao' else [area]
         await self.update(guild, actor, {name: dict(values) for name in selected}, mode_change=True)
 
     async def setup(self, guild, actor, *, logs, verification, quarantine, lockdown):

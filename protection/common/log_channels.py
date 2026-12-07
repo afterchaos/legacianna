@@ -11,7 +11,7 @@ from security.policy import SecurityError
 
 log = logging.getLogger('legacianna.protection.logs')
 CATEGORIES = {
-    'antinuke': 'AntiNuke e ataques administrativos',
+    'antinuke': 'Proteção administrativa',
     'mensagens': 'Mensagens e filtros',
     'punicoes': 'Punições e retirada de poderes',
     'cargos': 'Cargos e administração',
@@ -42,7 +42,7 @@ def category_for(title):
     text = ''.join(char for char in unicodedata.normalize('NFKD', title.lower()) if not unicodedata.combining(char))
     if any(word in text for word in ('reconstr', 'recuperacao', 'template', 'backup', 'restauracao')):
         return 'recuperacao'
-    if 'antinuke' in text:
+    if 'antinuke' in text or 'protecao administrativa' in text:
         return 'sistema' if any(word in text for word in ('configuracao', 'autorizacao', 'confianca')) else 'antinuke'
     if any(word in text for word in ('quarentena', 'liberacao', 'cargos de poder nao devolvidos')):
         return 'quarentena'

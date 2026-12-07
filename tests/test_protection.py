@@ -289,13 +289,13 @@ class ConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_public_registration_replaces_old_groups(self):
         bot = commands.Bot(command_prefix='+', intents=discord.Intents.default())
-        for name in ('painel', 'automod', 'antiraid'):
+        for name in ('painel', 'automod', 'antiraid', 'antinuke'):
             bot.tree.add_command(app_group(name))
         await setup(bot)
         self.assertEqual({command.name for command in bot.tree.get_commands()}, {'seguranca'})
         group = bot.tree.get_command('seguranca')
         self.assertEqual({command.name for command in group.commands},
-            {'configurar', 'painel', 'status', 'modo', 'historico', 'emergencia', 'quarentena', 'recuperacao', 'filtro', 'teste'})
+            {'painel', 'status', 'historico', 'emergencia', 'recuperacao', 'filtro'})
         await bot.close()
 
     async def test_guided_views_fit_discord_component_limits(self):

@@ -5,8 +5,8 @@ from protection.configuration import mode_label
 from security.audit import embed
 from security.policy import SecurityError, owner
 
-LABELS = {'home': 'Visão geral', 'mensagens': 'Mensagens', 'antiraid': 'AntiRaid',
-          'cargos': 'Cargos protegidos', 'quarentena': 'Quarentena', 'recovery': 'Recuperação', 'antinuke': 'AntiNuke',
+LABELS = {'home': 'Visão geral', 'mensagens': 'Mensagens', 'antiraid': 'Entradas e ataques coordenados',
+          'cargos': 'Cargos protegidos', 'quarentena': 'Quarentena', 'recovery': 'Recuperação', 'antinuke': 'Proteção administrativa',
           'emergencia': 'Emergência compartilhada'}
 NUMBERS = {
     'spam': ('mensagens', 'Flood e menções', [('flood_count', 'Mensagens para detectar flood'), ('window_seconds', 'Janela de mensagens (segundos)'),

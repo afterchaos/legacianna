@@ -5,7 +5,8 @@ from discord import app_commands
 from discord.ext import commands
 
 from protection.common.interactions import acknowledge, respond
-from cogs.ui.security.panels import SecurityPanel, SetupWizard, LABELS
+from cogs.ui.security.panels import SetupWizard, LABELS
+from cogs.ui.security.console import SecurityConsole as SecurityPanel
 from protection.configuration import ProtectionConfiguration, mode_label
 from protection import VERSION
 from security.policy import SecurityError, is_security_owner, owner
@@ -64,25 +65,39 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
     async def setup_panel(self, interaction: discord.Interaction):
         await self.open_setup(interaction)
 
-    @app_commands.command(name='painel', description='Central de mensagens, AntiRaid, AntiNuke, emergência e recuperação')
+    @app_commands.command(name='painel', description='Abrir a central de segurança organizada por áreas')
     async def panel(self, interaction: discord.Interaction):
         owner(interaction.guild, interaction.user.id)
-        settings = await self.configuration.read(interaction.guild.id)
         view = SecurityPanel(self, interaction.user.id)
+        settings = await view.settings_for(interaction.guild.id)
         await interaction.followup.send(embed=view.card(interaction.guild, settings), view=view,
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name='status', description='Mostrar modos, configuração incompleta, filas e incidente atual')
-    async def status(self, interaction: discord.Interaction):
+    async def status(self, interaction: discord.Interaction, detalhado: bool = False):
         cogs = self.configuration.components()
         if any(cog is None or not cog.ready for cog in cogs.values()):
             text = '\n'.join(f'{LABELS[area]}: {"Disponível" if cog and cog.ready else "Indisponível"}' for area, cog in cogs.items())
             await respond(interaction, text + '\nConfira o banco e as migrations 001 a 008 e reinicie o bot.')
             return
         settings = await self.configuration.read(interaction.guild.id)
+        if not detalhado:
+            lines=[]
+            for area in ('mensagens','antiraid','antinuke','cargos'):
+                if area in settings:
+                    issues=await self.configuration.diagnose(interaction.guild,area,settings[area])
+                    lines.append(f'**{LABELS[area]}:** {mode_label(settings[area],issues=issues)}')
+                    lines.extend(f'• {issue}' for issue in issues)
+            backups=settings.get('antinuke',{}).get('backup_enabled',False)
+            state=await cogs['antiraid'].repo.state(interaction.guild.id)
+            lines.append(f'**Emergência:** {"ativa" if state["level"]>=2 else "sem lockdown"}')
+            lines.append(f'**Backups automáticos:** {"ativos" if backups else "desligados"}')
+            lines.append('Abra /seguranca painel para configurar ou recuperar. Detalhes técnicos: status detalhado:True.')
+            await respond(interaction,'\n'.join(lines),title='Estado da segurança')
+            return
         lines = [f'Servidor: **{interaction.guild.name}** (`{interaction.guild.id}`) • versão `{VERSION}`']
         if 'antinuke' not in settings:
-            lines.append('**AntiNuke:** indisponível; confira migration 009.')
+            lines.append('**Proteção administrativa:** indisponível; confira migration 009.')
         from protection.common.log_channels import CATEGORIES as LOG_CATEGORIES
         routes = settings['cargos'].get('log_channels', {})
         lines.append('**Canais de logs:** ' + ' • '.join(f'{label}: <#{routes[key]}>' if key in routes
@@ -115,14 +130,14 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
     async def mode(self, interaction: discord.Interaction, modo: str, area: str = 'todos'):
         async def apply(source):
             await self.configuration.set_mode(source.guild, source.user, modo, area)
-            await respond(source, f'Modo salvo: {modo} • {area}. Todos inclui os módulos disponíveis, inclusive AntiNuke.\n'
-                'Reset por template e restauração de backup têm confirmação própria em /seguranca recuperacao. Consulte /seguranca status.')
+            area_label={'todos':'todas as proteções','administracao':'proteção administrativa e cargos','antinuke':'proteção administrativa','cargos':'cargos protegidos','mensagens':'mensagens','antiraid':'entradas e ataques coordenados'}[area]
+            await respond(source, f'Modo salvo: {modo} • {area_label}.\nA alteração não inicia recuperação nem libera quarentenas. Consulte /seguranca status.')
         nuke = self.configuration.optional().get('antinuke')
-        if nuke and area in {'todos', 'antinuke'}:
+        if nuke and area in {'todos', 'antinuke', 'administracao'}:
             await nuke.access(interaction, change=True)
-            from cogs.ui.security.antinuke import Confirm
+            from cogs.ui.security.administration import Confirm
             await interaction.followup.send(f'Confirmar modo **{modo}** em **{area}**? '
-                'O AntiNuke participa desta alteração. Lockdowns pendentes continuam exigindo revisão.',
+                'A validação administrativa participa desta alteração. Emergências pendentes continuam exigindo revisão.',
                 view=Confirm(nuke, interaction.user.id, apply), ephemeral=True)
             return
         await apply(interaction)
@@ -168,7 +183,7 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
 
     @app_commands.command(name='emergencia', description='Aplicar ou encerrar lockdown; confira o resultado no status')
     @app_commands.choices(acao=options([('conter', 'Aplicar lockdown'), ('encerrar', 'Encerrar solicitação de lockdown')]),
-        origem=options([('antiraid', 'AntiRaid: entradas e spam coordenado'), ('antinuke', 'AntiNuke: ataque administrativo')]))
+        origem=options([('antiraid', 'Entradas e ataques coordenados'), ('antinuke', 'Proteção administrativa')]))
     async def emergency(self, interaction: discord.Interaction, acao: str, origem: str | None = None):
         if acao not in {'conter', 'encerrar'}:
             raise SecurityError('Ação de emergência inválida.')
@@ -323,6 +338,11 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
 
 async def setup(bot):
     await bot.add_cog(Seguranca(bot))
-    # Services remain loaded; only the obsolete public entry points are retired.
-    for name in ('painel', 'automod', 'antiraid'):
+    for name in ('painel', 'automod', 'antiraid', 'antinuke'):
         bot.tree.remove_command(name)
+    group = bot.tree.get_command('seguranca')
+    # Settings and member actions remain callable by the private console.
+    visible = {'painel', 'status', 'historico', 'emergencia', 'recuperacao', 'filtro'}
+    for command in list(group.commands):
+        if command.name not in visible:
+            group.remove_command(command.name)

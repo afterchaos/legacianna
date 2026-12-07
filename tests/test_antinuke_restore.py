@@ -121,7 +121,7 @@ class RestoreTests(unittest.IsolatedAsyncioTestCase):
         self.jobs.db=self.db
         self.jobs.remap_settings=AsyncMock()
         self.engine.repo=self.jobs
-        self.claim_patch=patch('antinuke.restore.claims',new=AsyncMock(return_value=[]))
+        self.claim_patch=patch('protection.recovery.snapshot_restore.claims',new=AsyncMock(return_value=[]))
         self.claim_patch.start()
         self.addCleanup(self.claim_patch.stop)
 

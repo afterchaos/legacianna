@@ -105,7 +105,7 @@ class UnifiedConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.fixture.cogs['AntiNuke'] = cog
         cog.ready = True
         interaction = NS(guild=self.fixture.guild,user=self.fixture.actor)
-        with patch.object(ProtectionConfiguration, 'read', new=AsyncMock(return_value=copy.deepcopy(self.fixture.current))), patch('cogs.antinuke.respond',new=AsyncMock()):
+        with patch.object(ProtectionConfiguration, 'read', new=AsyncMock(return_value=copy.deepcopy(self.fixture.current))), patch('cogs.security_administration.respond',new=AsyncMock()):
             await cog.change(interaction, {'enabled':False})
         self.assertEqual(self.fixture.transactions, ['commit'])
         changes = self.fixture.cogs['Security'].repo.log.call_args.kwargs['details']['after']
