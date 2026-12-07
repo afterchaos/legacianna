@@ -24,15 +24,22 @@ class RecoveryExecution:
             values['category'] = channels[str(raw['parent_id'])]
         if raw['type'] == 4:
             return await guild.create_category(raw['name'], **values)
-        if raw['type'] == 2:
+        if raw['type'] in {2, 13}:
             values.update(bitrate=raw.get('bitrate', 64000), user_limit=raw.get('user_limit', 0))
+            if raw.get('rtc_region'):
+                values['rtc_region'] = raw['rtc_region']
+            if raw['type'] == 13:
+                return await guild.create_stage_channel(raw['name'], **values)
+            values['video_quality_mode'] = discord.VideoQualityMode(raw.get('video_quality_mode', 1))
             return await guild.create_voice_channel(raw['name'], **values)
         values.update(topic=raw.get('topic'), nsfw=raw.get('nsfw', False), slowmode_delay=raw.get('rate_limit_per_user', 0))
         if raw.get('default_auto_archive_duration'):
             values['default_auto_archive_duration'] = raw['default_auto_archive_duration']
-        if raw.get('default_thread_rate_limit_per_user') is not None:
+        if raw['type'] in {15, 16} and raw.get('default_thread_rate_limit_per_user') is not None:
             values['default_thread_slowmode_delay'] = raw['default_thread_rate_limit_per_user']
-        if raw['type'] == 15:
+        if raw['type'] in {15, 16}:
+            if raw['type'] == 16:
+                values['media'] = True
             values['available_tags'] = [discord.ForumTag(name=t['name'], emoji=t.get('emoji_name'),
                 moderated=t.get('moderated', False)) for t in raw.get('available_tags', [])]
             if raw.get('default_sort_order') is not None:
@@ -45,6 +52,8 @@ class RecoveryExecution:
             elif emoji.get('emoji_id') and any(e.id == int(emoji['emoji_id']) for e in guild.emojis):
                 values['default_reaction_emoji'] = discord.PartialEmoji(id=int(emoji['emoji_id']), name='reacao')
             return await guild.create_forum(raw['name'], **values)
+        if raw['type'] == 5:
+            values['news'] = True
         return await guild.create_text_channel(raw['name'], **values)
 
 
@@ -221,8 +230,8 @@ class RecoveryExecution:
         await self.repo.remap_settings(guild.id, old_roles, old_channels, operations)
         from protection.common.log_channels import cache_for
         cache_for(self.cog.bot).pop(guild.id, None)
-        await self.repo.save(job['id'], progress=dict(role_ids=role_ids, channel_ids=channel_ids, operations=operations,
-                                                    removed_channels=len(backup['channels'])), status='completed')
+        await self.repo.save(job['id'], progress={**(decoded(job['progress']) or {}), 'role_ids': role_ids,
+            'channel_ids': channel_ids, 'operations': operations, 'removed_channels': len(backup['channels'])}, status='completed')
         self.cog.service.configs[guild.id] = await self.cog.repo.settings(guild.id)
         automod = self.cog.bot.get_cog('Automod')
         if automod:

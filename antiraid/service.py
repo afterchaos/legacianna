@@ -169,6 +169,16 @@ class AntiRaidService(QuarantineService):
 
 
     async def transition(self, guild, settings, state, level, evidence=None, *, manual=False, apply_lockdown=True):
+        from protection.common.lockdown import claims, claim, release
+        owners = await claims(guild.id)
+        if state['level'] >= 2 and level < state['level']:
+            if any(row['source'] != 'antiraid' for row in owners):
+                raise SecurityError('O AntiNuke mantém este lockdown. Revise o incidente e use /antinuke unlock primeiro.')
+            if level < 2 and any(row['source'] == 'antiraid' for row in owners):
+                await release(guild.id, 'antiraid')
+        if level >= 2 and any(row['source'] == 'antinuke' for row in owners) and (
+                manual or server_attack(evidence) and 'antinuke_attack' not in evidence.signals):
+            await claim(guild.id, 'antiraid', state['incident_id'] or 'pending')
         if level > state['level'] and level >= 2 and not manual and not server_attack(evidence):
             level = max(state['level'], 1)
         number = state['incident_id']
@@ -345,6 +355,9 @@ class AntiRaidService(QuarantineService):
                 if state['level'] or guild.id in self.states:
                     self.states[guild.id], self.configs[guild.id] = state, settings
                 if state['level'] and not state['manual']:
+                    from protection.common.lockdown import claims
+                    if await claims(guild.id):
+                        return
                     if self.recovery and await self.recovery.busy(guild.id):
                         return
                     stable = (discord.utils.utcnow() - state['last_activity']).total_seconds()
@@ -363,7 +376,8 @@ class AntiRaidService(QuarantineService):
                 if state['level'] >= 2 and not state['manual']:
                     report = await self.repo.db.fetchrow('SELECT report FROM antiraid_incidents WHERE id=$1', state['incident_id'])
                     signals = set((decoded(report['report']) or {}).get('signals', ())) if report else set()
-                    restore_lockdown = bool(signals & {'channel_delete', 'channel_create', 'coordinated_attack'})
+                    from protection.common.lockdown import claims
+                    restore_lockdown = bool(signals & {'channel_delete', 'channel_create', 'coordinated_attack', 'antinuke_attack'}) or bool(await claims(guild.id))
                     if not restore_lockdown:
                         state = await self.transition(guild, settings, state, 1)
                 if state['level']:

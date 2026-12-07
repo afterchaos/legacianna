@@ -22,14 +22,29 @@ class RecoveryRepository:
             "WHERE table_schema='public' AND table_name='security_settings' AND column_name='log_channels')"))
 
     async def schedule(self, guild_id, incident_id, template, attackers, structural=False):
-        await self.db.execute('INSERT INTO antiraid_rebuilds(guild_id,incident_id,template,attackers,structural) VALUES($1,$2,$3::jsonb,$4,$5) '
+        await self.db.execute('INSERT INTO antiraid_rebuilds(guild_id,incident_id,template,attackers,structural) '
+            'SELECT $1,$2,$3::jsonb,$4,$5 WHERE NOT EXISTS(SELECT 1 FROM antiraid_rebuilds WHERE guild_id=$1 '
+            "AND status IN ('waiting','running','paused') AND (incident_id IS NULL OR incident_id<>$2)) "
             'ON CONFLICT(guild_id,incident_id) DO UPDATE SET attackers=ARRAY(SELECT DISTINCT unnest('
             'antiraid_rebuilds.attackers || EXCLUDED.attackers)),structural=antiraid_rebuilds.structural OR EXCLUDED.structural',
             guild_id, incident_id, json.dumps(template), list(attackers), structural)
 
     async def pending(self):
         return await self.db.fetch("SELECT * FROM antiraid_rebuilds WHERE status IN ('waiting','running') "
+            "AND COALESCE(to_jsonb(antiraid_rebuilds)->>'kind','template')='template' "
             "AND (lease_until IS NULL OR lease_until<now()) ORDER BY id LIMIT 128")
+
+    async def manual(self, guild_id, template, actor_id, attackers):
+        supported = await self.db.fetchval("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' "
+            "AND table_name='antiraid_rebuilds' AND column_name='incident_id' AND is_nullable='YES')")
+        if not supported:
+            raise SecurityError('Aplique a migration 009 para iniciar reconstruções manuais independentes do AntiRaid.')
+        busy = await self.db.fetchval("SELECT EXISTS(SELECT 1 FROM antiraid_rebuilds WHERE guild_id=$1 AND status IN ('waiting','running','paused'))", guild_id)
+        if busy:
+            raise SecurityError('Já existe uma recuperação pendente. Revise ou cancele antes de iniciar outra.')
+        return await self.db.fetchval('INSERT INTO antiraid_rebuilds(guild_id,template,attackers,structural,progress) '
+            'VALUES($1,$2::jsonb,$3,true,$4::jsonb) RETURNING id', guild_id,json.dumps(template),list(attackers),
+            json.dumps({'manual_requested_by': actor_id}))
 
     async def latest(self, guild_id):
         return await self.db.fetchrow('SELECT * FROM antiraid_rebuilds WHERE guild_id=$1 ORDER BY id DESC LIMIT 1', guild_id)

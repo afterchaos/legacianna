@@ -81,6 +81,12 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
             return
         settings = await self.configuration.read(interaction.guild.id)
         lines = [f'Servidor: **{interaction.guild.name}** (`{interaction.guild.id}`) • versão `{VERSION}`']
+        nuke = self.bot.get_cog('AntiNuke')
+        if nuke and nuke.ready:
+            value = await nuke.repo.settings(interaction.guild.id)
+            lines.append(f'**AntiNuke:** {mode_label(value)} • /antinuke config • backups e restauração real')
+        else:
+            lines.append('**AntiNuke:** indisponível; confira migration 009.')
         from protection.common.log_channels import CATEGORIES as LOG_CATEGORIES
         routes = settings['cargos'].get('log_channels', {})
         lines.append('**Canais de logs:** ' + ' • '.join(f'{label}: <#{routes[key]}>' if key in routes
@@ -161,10 +167,41 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
 
     @app_commands.command(name='recuperacao', description='Prévia e estado do reset; autorizar é separado de ativar a proteção')
     @app_commands.choices(acao=options([('preview', 'Prévia sem alterações'), ('status', 'Estado'), ('retry', 'Retomar'),
-        ('cancel', 'Cancelar próximas etapas'), ('autorizar', 'Autorizar reset automático após raid estrutural'), ('desautorizar', 'Desautorizar reset automático')]))
+        ('cancel', 'Cancelar próximas etapas'), ('iniciar', 'Reconstruir agora pelo template (reset)'),
+        ('autorizar', 'Autorizar reset automático após raid estrutural'), ('desautorizar', 'Desautorizar reset automático')]))
     @app_commands.describe(confirmar='Autorizar permite apagar canais e mensagens para reconstruir o template')
     async def recovery(self, interaction: discord.Interaction, acao: str = 'status', confirmar: bool = False):
         anti = await self.anti_access(interaction, read_only=True)
+        if acao == 'iniciar':
+            owner(interaction.guild, interaction.user.id)
+            if not confirmar:
+                raise SecurityError('Confira a prévia. Para reconstruir agora, repita com confirmar:True. O reset substitui canais e cargos comuns e apaga mensagens.')
+            if not anti.recovery.ready:
+                raise SecurityError('Confira as migrations 006, 008 e 009 antes de iniciar a reconstrução.')
+            from protection.common.lockdown import claims
+            async with anti.service.locks[interaction.guild.id % 64]:
+                async with anti.repo.guard(interaction.guild.id):
+                    if await claims(interaction.guild.id):
+                        raise SecurityError('Revise e encerre os lockdowns pendentes antes da reconstrução manual.')
+                    settings = await anti.repo.settings(interaction.guild.id)
+                    state = await anti.repo.state(interaction.guild.id)
+                    if state['level'] >= 2:
+                        raise SecurityError('Encerre o lockdown antes de reconstruir manualmente.')
+                    attackers = []
+                    nuke = self.bot.get_cog('AntiNuke')
+                    if nuke and nuke.ready:
+                        rows = await nuke.repo.db.fetch('SELECT DISTINCT actor_id FROM antinuke_incidents WHERE guild_id=$1 AND NOT observed LIMIT 1001', interaction.guild.id)
+                        if len(rows)>1000:
+                            raise SecurityError('Revise o histórico de atacantes antes da reconstrução.')
+                        attackers = [row['actor_id'] for row in rows]
+                        if attackers:
+                            await anti.recovery.contained(interaction.guild, attackers)
+                    await anti.recovery.plan(interaction.guild, settings, attackers, members=False)
+                    number = await anti.recovery.repo.manual(interaction.guild.id, anti.recovery.template, interaction.user.id, attackers)
+            await anti.service.notify(interaction.guild, settings, 'Recuperação • reconstrução manual confirmada',
+                f'Trabalho #{number} autorizado por `{interaction.user.id}`. Os recursos operacionais serão criados automaticamente.')
+            await respond(interaction, f'Reconstrução #{number} agendada. Canais operacionais e quarentena serão criados automaticamente. Acompanhe /seguranca recuperacao acao:status.')
+            return
         if acao in {'autorizar', 'desautorizar'}:
             owner(interaction.guild, interaction.user.id)
             if acao == 'autorizar':
@@ -179,6 +216,9 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
         if acao == 'status' and anti.recovery.ready:
             job = await anti.recovery.repo.latest(interaction.guild.id)
             if job:
+                if job.get('kind','template') == 'snapshot':
+                    await respond(interaction,f'Restauração por backup #{job["id"]}: {job["status"]}. Use /antinuke restore para detalhes, retomada ou cancelamento.')
+                    return
                 labels = {'waiting': 'Aguardando contenção e estabilidade', 'running': 'Reconstruindo',
                           'paused': 'Pausada para revisão', 'completed': 'Concluída', 'cancelled': 'Cancelada'}
                 progress = await anti.recovery.repo.progress(job['id'])

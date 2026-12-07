@@ -69,7 +69,7 @@ class Evidence:
 
 def server_attack(evidence):
     return evidence is not None and bool(set(evidence.signals) & {
-        'channel_delete', 'channel_create', 'coordinated_attack'})
+        'channel_delete', 'channel_create', 'coordinated_attack', 'antinuke_attack'})
 
 
 class Detector:

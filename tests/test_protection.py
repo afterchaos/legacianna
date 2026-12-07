@@ -141,7 +141,7 @@ class SharedActionsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_structural_ownership_switches_only_to_active_antiraid(self):
         anti = NS(ready=True, repo=NS(settings=AsyncMock(return_value={'enabled': True, 'observe': False})))
-        bot = NS(get_cog=lambda name: anti)
+        bot = NS(get_cog=lambda name: anti if name == 'AntiRaid' else None)
         self.assertEqual(await structural_owner(bot, 10), 'antiraid')
         for settings in ({'enabled': False, 'observe': False}, {'enabled': True, 'observe': True}):
             anti.repo.settings.return_value = settings

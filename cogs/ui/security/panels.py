@@ -6,7 +6,7 @@ from security.audit import embed
 from security.policy import SecurityError, owner
 
 LABELS = {'home': 'Visão geral', 'mensagens': 'Mensagens', 'antiraid': 'AntiRaid',
-          'cargos': 'Cargos protegidos', 'quarentena': 'Quarentena', 'recovery': 'Reconstrução'}
+          'cargos': 'Cargos protegidos', 'quarentena': 'Quarentena', 'recovery': 'Reconstrução', 'antinuke': 'AntiNuke'}
 NUMBERS = {
     'spam': ('mensagens', 'Flood e menções', [('flood_count', 'Mensagens para detectar flood'), ('window_seconds', 'Janela de mensagens (segundos)'),
         ('repeat_count', 'Mensagens repetidas'), ('mention_count', 'Menções na mensagem'), ('broadcast_count', 'Mensagens com everyone/here')]),
@@ -14,12 +14,12 @@ NUMBERS = {
         ('severe_minutes', 'Caso grave (minutos)'), ('history_days', 'Histórico considerado (dias)')]),
     'joins': ('antiraid', 'Entradas de membros', [('alert_count', 'Entradas para alerta'), ('alert_window', 'Janela do alerta (segundos)'),
         ('raid_count', 'Entradas para raid'), ('raid_window', 'Janela de raid (segundos)'), ('young_days', 'Conta recente (dias)')]),
-    'structure': ('antiraid', 'Ataques estruturais', [('channel_delete_count', 'Canais excluídos para conter'), ('channel_create_count', 'Canais criados para conter'),
+    'structure': ('antiraid', 'Estrutura: fallback sem AntiNuke ativo', [('channel_delete_count', 'Canais excluídos para conter'), ('channel_create_count', 'Canais criados para conter'),
         ('destructive_window', 'Janela estrutural (segundos)'), ('burst_count', 'Mensagens em rajada'), ('burst_window', 'Janela da rajada (segundos)')]),
     'containment': ('antiraid', 'Contenção', [('timeout_minutes', 'Timeout do atacante (minutos)'), ('slowmode_seconds', 'Slowmode durante raid (segundos)'),
         ('broadcast_count', 'Mensagens com everyone/here'), ('broadcast_window', 'Janela de everyone/here (segundos)'), ('mention_count', 'Menções por mensagem')]),
     'verification': ('antiraid', 'Quarentena e verificação', [('minimum_stay', 'Permanência mínima (segundos)'), ('verification_days', 'Idade mínima da conta (dias)')]),
-    'roles': ('cargos', 'Abuso administrativo', [('mass_threshold', 'Ações por tipo em 15 segundos')]),
+    'roles': ('cargos', 'Timeouts e cargos sem AntiNuke ativo', [('mass_threshold', 'Ações por tipo em 15 segundos')]),
     'recovery': ('antiraid', 'Tempo da reconstrução', [('recovery_quiet_seconds', 'Sem atividade antes do reset (segundos)')]),
 }
 FEATURES = {
@@ -188,12 +188,13 @@ class SecurityPanel(OwnedView):
 
     def card(self, guild, settings):
         descriptions = {
-            'home': 'Mensagens: infrações individuais. AntiRaid: ataques e destruição. Cargos: abuso administrativo.',
+            'home': 'Mensagens: infrações individuais. AntiRaid: entradas e ataques coordenados. AntiNuke: ataques administrativos e backups reais. Cargos: autorizações individuais.',
+            'antinuke': 'Abra AntiNuke neste painel ou /antinuke config. Quando ativo em proteção, assume ataques administrativos; AntiRaid mantém entradas e spam coordenado. Restore usa backup real com prévia e confirmação.',
             'mensagens': 'Conteúdo, links, palavras e infrações individuais de pessoas. Bots e webhooks são fiscalizados pelo AntiRaid.',
-            'antiraid': 'Contenção de ataques, bots maliciosos, rajadas e destruição de canais. Bots esperados na entrada continuam sujeitos à proteção.',
+            'antiraid': 'Entradas, bots maliciosos e spam coordenado. Quando AntiNuke protege, limites administrativos ficam em /antinuke limits; os limites estruturais do AntiRaid servem de fallback.',
             'cargos': 'Proteção de cargos, autorizações individuais e reversão de timeouts abusivos. Exclusões de canais usam o AntiRaid ativo ou o fallback administrativo.',
             'quarentena': 'Use /seguranca quarentena para restringir ou liberar um membro. A verificação pública não concede liberação automática a suspeitos.',
-            'recovery': 'Use /seguranca recuperacao. Autorizar o reset é separado de proteger o servidor. O reset apaga mensagens e recria a estrutura com novos IDs.',
+            'recovery': 'Backup real: /antinuke restore (diferencial, com confirmação). Reset destrutivo pelo template antigo: /seguranca recuperacao; fica suspenso enquanto AntiNuke protege a estrutura.',
         }
         fields = []
         for area in ('mensagens', 'antiraid', 'cargos'):
@@ -203,6 +204,15 @@ class SecurityPanel(OwnedView):
                 fields.append((f'Pendência em {LABELS[area]}', '\n'.join(issues), False))
         fields.append(('Reconstrução automática', 'Autorizada' if settings['antiraid']['recovery_enabled'] else 'Não autorizada', False))
         return embed(f'Segurança • {LABELS[self.area]}', descriptions[self.area], fields=fields)
+
+    @discord.ui.button(label='AntiNuke e backups reais', style=discord.ButtonStyle.primary, row=4)
+    async def antinuke(self, interaction, button):
+        if not await acknowledge(interaction):
+            return
+        cog = self.cog.bot.get_cog('AntiNuke')
+        if cog is None:
+            raise SecurityError('AntiNuke indisponível. Confira a migration 009 e reinicie.')
+        await cog.config.callback(cog, interaction)
 
     @discord.ui.button(label='Canais e cargo', style=discord.ButtonStyle.primary, row=1)
     async def setup(self, interaction, button):

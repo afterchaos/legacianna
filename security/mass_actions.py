@@ -68,7 +68,7 @@ class MassActionProtection:
         guild = entry.guild
         if event[0] == 'channel_delete':
             from protection.common.runtime import structural_owner
-            if await structural_owner(self.service.bot, guild.id) == 'antiraid':
+            if await structural_owner(self.service.bot, guild.id) in {'antiraid', 'antinuke'}:
                 return
         actor_id = getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)
         target_id = getattr(entry.target, 'id', None)

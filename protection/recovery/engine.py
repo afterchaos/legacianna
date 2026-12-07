@@ -46,6 +46,9 @@ class TemplateRecovery(RecoveryPlanning, RecoveryJournal, RecoveryExecution):
 
 
     async def schedule(self, guild, state, evidence):
+        from protection.common.runtime import structural_owner
+        if await structural_owner(self.cog.bot, guild.id) == 'antinuke':
+            return
         from antiraid.rules import server_attack
         if not server_attack(evidence):
             return
@@ -60,6 +63,10 @@ class TemplateRecovery(RecoveryPlanning, RecoveryJournal, RecoveryExecution):
 
 
     async def run(self, guild, original):
+        from protection.common.runtime import structural_owner
+        requested_by = (decoded(original['progress']) or {}).get('manual_requested_by')
+        if not requested_by and await structural_owner(self.cog.bot, guild.id) == 'antinuke':
+            return
         job = await self.repo.claim(original['id'])
         if job is None:
             return
@@ -79,18 +86,29 @@ class TemplateRecovery(RecoveryPlanning, RecoveryJournal, RecoveryExecution):
             settings = await self.cog.repo.settings(guild.id)
             if decoded(job['template']) != self.template:
                 raise SecurityError('O trabalho não corresponde à cópia fixa do template autorizado.')
-            if not settings['enabled'] or settings['observe'] or not settings['recovery_enabled']:
-                return
-            if settings['recovery_require_structure'] and not job['structural']:
-                return
-            try:
-                await self.contained(guild, job['attackers'])
-            except SecurityError as error:
-                if job['backup'] is None:
-                    await self.repo.save(job['id'], status='waiting', error=str(error))
+            requested_by = (decoded(job['progress']) or {}).get('manual_requested_by')
+            if requested_by:
+                from security.policy import owner
+                from protection.common.lockdown import claims
+                owner(guild, requested_by)
+                if await claims(guild.id):
+                    raise SecurityError('Revise e encerre os lockdowns pendentes antes da reconstrução manual.')
+            else:
+                if not settings['enabled'] or settings['observe'] or not settings['recovery_enabled']:
                     return
-                raise
+                if settings['recovery_require_structure'] and not job['structural']:
+                    return
+            if job['attackers'] or not requested_by:
+                try:
+                    await self.contained(guild, job['attackers'])
+                except SecurityError as error:
+                    if job['backup'] is None:
+                        await self.repo.save(job['id'], status='waiting', error=str(error))
+                        return
+                    raise
             state = await self.cog.repo.state(guild.id)
+            if requested_by and state['level'] >= 2:
+                raise SecurityError('Encerre o lockdown antes de iniciar ou retomar a reconstrução manual.')
             if state['last_activity'] and (discord.utils.utcnow()-state['last_activity']).total_seconds() < settings['recovery_quiet_seconds']:
                 return
             urgent = getattr(self.cog, 'urgent', None)
@@ -116,7 +134,7 @@ class TemplateRecovery(RecoveryPlanning, RecoveryJournal, RecoveryExecution):
             async with self.service.locks[guild.id % len(self.service.locks)]:
                 async with self.cog.repo.guard(guild.id):
                     state = await self.cog.repo.state(guild.id)
-                    if state['incident_id'] == job['incident_id']:
+                    if job['incident_id'] is not None and state['incident_id'] == job['incident_id']:
                         await self.service.transition(guild, settings, state, 0)
             await self.service.notify(guild, settings, 'AntiRaid • estrutura reconstruída',
                 'Template restaurado. Canais/cargos têm novos IDs; cargos de poder de membros exigem revisão manual.')

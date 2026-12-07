@@ -68,6 +68,10 @@ class MassRoleProtection:
                 fields=operation_fields(target_id=member.id))
 
     async def record(self, guild, actor_id, events, observed, *, before_rollback=None, audit_candidate_ids=()):
+        from protection.common.runtime import structural_owner
+        if await structural_owner(self.service.bot, guild.id) == 'antinuke':
+            # Individual protected-role validation still runs in process().
+            return
         async with self.repo.transaction(guild.id) as c:
             settings = await self.repo.settings(c, guild.id)
             if not settings['enabled']:

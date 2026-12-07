@@ -65,11 +65,18 @@ class ProtectionConfiguration:
 
     async def _validate(self, guild, current, changes):
         cogs = self.require_ready()
+        role_changes = changes.get('cargos', {})
+        if role_changes.get('enabled') is False or role_changes.get('observe') is True:
+            nuke = self.bot.get_cog('AntiNuke')
+            if nuke is not None and nuke.ready:
+                settings = await nuke.repo.settings(guild.id)
+                if settings['enabled'] and not settings['observe']:
+                    raise SecurityError('Desative o AntiNuke ou coloque-o em observação antes de desligar a validação de cargos protegidos.')
         anti = cogs['antiraid']
         if await anti.recovery.busy(guild.id):
             raise SecurityError('Conclua ou cancele a reconstrução antes de alterar a configuração.')
         state = await anti.repo.state(guild.id)
-        if state['level'] and any(key not in {'enabled', 'observe'} for key in changes.get('antiraid', {})):
+        if state['level'] and any(key not in {'enabled', 'observe', 'recovery_enabled'} for key in changes.get('antiraid', {})):
             raise SecurityError('Encerre o incidente antes de alterar limites, canais ou reconstrução.')
         anti_changes = changes.get('antiraid', {})
         if any(key in anti_changes and anti_changes[key] != current['antiraid'][key]
@@ -84,6 +91,11 @@ class ProtectionConfiguration:
                 validate_settings(values)
             elif area == 'antiraid':
                 validate(merged)
+                if values and set(values) <= {'recovery_enabled', 'recovery_quiet_seconds', 'recovery_require_structure'}:
+                    # Recovery creates its operational resources; quarantine setup belongs to protection activation.
+                    if values.get('recovery_enabled') is True:
+                        await anti.recovery.plan(guild, merged, [], members=False)
+                    continue
             elif set(values) - {'enabled', 'observe', 'log_channel_id', 'log_channels', 'mass_threshold', 'block_admin_activation'}:
                 raise SecurityError('Configuração de cargos inválida.')
             elif ('mass_threshold' in values and (type(values['mass_threshold']) is not int or not 2 <= values['mass_threshold'] <= 100)):

@@ -75,7 +75,9 @@ class SettingsModal(discord.ui.Modal, title='Legacy Security • AntiRaid'):
                             raise SecurityError('Libere as quarentenas pendentes antes de trocar o cargo ou canal de verificação.')
                     merged = {**current, **changes}
                     validate(merged)
-                    if current['enabled']:
+                    if self.section == 'recovery' and merged['recovery_enabled']:
+                        await self.cog.recovery.plan(interaction.guild, merged, [], members=False)
+                    elif current['enabled'] and self.section != 'recovery':
                         self.cog.service.validate_activation(interaction.guild, merged)
                     await self.cog.repo.update(interaction.guild.id, changes)
                     self.cog.service.configs[interaction.guild.id] = merged
@@ -290,7 +292,9 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
     async def on_audit_log_entry_create(self, entry):
         if self.ready:
             self.recovery.audit(entry)
-            self.urgent.audit(entry)
+            from protection.common.runtime import structural_owner
+            if await structural_owner(self.bot, entry.guild.id) != 'antinuke':
+                self.urgent.audit(entry)
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel):
@@ -452,6 +456,9 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
             return
         if not self.recovery.ready:
             raise SecurityError('Aplique as migrations 006 e 008 para habilitar a recuperação automática.')
+        current_job = await self.recovery.repo.latest(interaction.guild.id)
+        if current_job and current_job.get('kind','template') == 'snapshot':
+            raise SecurityError('O trabalho atual usa um backup real do AntiNuke. Consulte /antinuke restore para estado, retomada ou cancelamento com confirmação.')
         if action in {'retry', 'cancel'}:
             owner(interaction.guild, interaction.user.id)
             if action == 'retry':

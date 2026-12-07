@@ -66,6 +66,8 @@ Novas configurações usam `recovery_enabled=false`. Valores explicitamente salv
 
 Autorizar não inicia um reset manual. A execução automática continua exigindo AntiRaid ativo, fora de observação, incidente elegível, contenção confirmada, estabilidade e validação prévia. Por padrão, spam isolado não permite apagar a estrutura. O reset elimina mensagens, posts e histórico dos canais substituídos e cria IDs novos. O template fixo continua sendo `qUBprXShaCNH`.
 
+Para reconstruir manualmente, use `/seguranca recuperacao acao:preview` e depois `/seguranca recuperacao acao:iniciar confirmar:True`. Esse fluxo exige a migration 009 e pode operar com AntiRaid desligado, sem canais de verificação/registros ou cargo de quarentena previamente configurados. A recuperação cria os recursos operacionais necessários automaticamente. Continuam obrigatórios Administrador, hierarquia suficiente, Comunidade quando exigida pelo template, estabilidade e ausência de lockdown pendente. A execução manual não liga o AntiRaid nem autoriza futuros resets automáticos.
+
 ## Responsabilidades e coordenação
 
 | Situação | Responsável |

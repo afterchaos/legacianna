@@ -11,6 +11,7 @@ from security.policy import SecurityError
 
 log = logging.getLogger('legacianna.protection.logs')
 CATEGORIES = {
+    'antinuke': 'AntiNuke e ataques administrativos',
     'mensagens': 'Mensagens e filtros',
     'punicoes': 'Punições e retirada de poderes',
     'cargos': 'Cargos e administração',
@@ -39,6 +40,8 @@ def validate_routes(value):
 
 def category_for(title):
     text = ''.join(char for char in unicodedata.normalize('NFKD', title.lower()) if not unicodedata.combining(char))
+    if 'antinuke' in text:
+        return 'antinuke'
     if any(word in text for word in ('reconstr', 'recuperacao', 'template')):
         return 'recuperacao'
     if any(word in text for word in ('quarentena', 'liberacao', 'cargos de poder nao devolvidos')):

@@ -12,6 +12,11 @@ def accepts_automod(message):
 
 
 async def structural_owner(bot, guild_id):
+    nuke = bot.get_cog('AntiNuke') if hasattr(bot, 'get_cog') else None
+    if nuke is not None and nuke.ready:
+        settings = await nuke.repo.settings(guild_id)
+        if settings['enabled'] and not settings['observe']:
+            return 'antinuke'
     cog = bot.get_cog('AntiRaid') if hasattr(bot, 'get_cog') else None
     if cog is None or not cog.ready:
         return 'roles'

@@ -344,6 +344,14 @@ class RoleGuard:
         actor_id = (getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)) if entry else None
         if actor_id is not None and (actor_id == self.service.bot.user.id or is_security_owner(guild, actor_id)):
             return
+        from protection.common.runtime import structural_owner
+        nuke_owns = await structural_owner(self.service.bot, guild.id) == 'antinuke'
+        if nuke_owns and actor_id:
+            nuke = self.service.bot.get_cog('AntiNuke')
+            authorized, maintenance = await nuke.repo.authorization(guild, actor_id, 'role_permissions', at=observed)
+            protected = await nuke.repo.db.fetchval('SELECT EXISTS(SELECT 1 FROM protected_roles WHERE guild_id=$1 AND role_id=$2)', guild.id, role_id)
+            if (authorized or maintenance) and not protected:
+                return
         async with self.repo.transaction(guild.id) as c:
             settings = await self.repo.settings(c, guild.id)
             if not settings['enabled'] or not settings.get('block_admin_activation', False):
@@ -357,8 +365,9 @@ class RoleGuard:
         admin_reset = 'not_attempted'
         if result == 'containment_pending':
             try:
-                removed, failed = await self.mass_protection.strip_powers(guild, actor_id, entry.id,
-                    admin_activation=True, observed=observed)
+                if not nuke_owns:
+                    removed, failed = await self.mass_protection.strip_powers(guild, actor_id, entry.id,
+                        admin_activation=True, observed=observed)
             except (SecurityError, discord.HTTPException):
                 failed = ['executor_unavailable']
             # Correct the edited role even when the executor left or some of
