@@ -209,6 +209,8 @@ class Automod(commands.GroupCog, group_name='automod', group_description='Modera
                 self.action_queue.task_done()
 
     def enqueue(self, message, edited=False):
+        if message.guild and is_security_owner(message.guild, message.author.id):
+            return
         if self.ready and accepts_automod(message):
             if self.service.fast_cleanup(message, edited=edited):
                 return

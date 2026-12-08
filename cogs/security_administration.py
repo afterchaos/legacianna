@@ -15,7 +15,7 @@ from protection.recovery.snapshots import Snapshots
 from protection.recovery.snapshot_restore import SnapshotRestore
 from cogs.ui.security.administration import ConfigPanel, LimitsPanel, Confirm
 from protection.common.interactions import acknowledge, respond
-from security.policy import SecurityError, owner
+from security.policy import SecurityError, owner, is_security_owner
 
 log=logging.getLogger('legacianna.antinuke')
 
@@ -112,6 +112,8 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
     async def on_audit_log_entry_create(self,entry):
         self.restore_engine.audit(entry)
         actor=getattr(entry,'user_id',None) or getattr(getattr(entry,'user',None),'id',None)
+        if is_security_owner(entry.guild, actor):
+            return
         if not self.ready or not classify(entry) or actor == getattr(getattr(self.bot,'user',None),'id',None) and actor is not None:
             return
         try:
@@ -140,7 +142,10 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
                         entries=[entry async for entry in guild.audit_logs(limit=100,after=cutoff,oldest_first=True)]
                         for entry in entries:
                             await self.on_audit_log_entry_create(entry)
-                        if len(entries)==100 and any((getattr(e,'user_id',None) or getattr(getattr(e,'user',None),'id',None)) != self.bot.user.id for e in entries):
+                        if len(entries)==100 and any(
+                            (getattr(e,'user_id',None) or getattr(getattr(e,'user',None),'id',None)) != self.bot.user.id
+                            and not is_security_owner(guild, getattr(e,'user_id',None) or getattr(getattr(e,'user',None),'id',None))
+                            for e in entries):
                             self.overflow[guild.id]=discord.utils.utcnow()
                             await self.service.notify(guild,settings,'AntiNuke • auditoria incompleta',
                                 'O lote de reconciliação atingiu 100 entradas. Revise a auditoria; o backup saudável foi suspenso.')

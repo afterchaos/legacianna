@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections import OrderedDict
 from types import SimpleNamespace
 from time import monotonic
 
@@ -17,7 +16,7 @@ from antiraid.service import AntiRaidService
 from antiraid.urgent import UrgentProtection
 from protection.recovery import TemplateRecovery, TEMPLATE_CODE
 from cogs.security import acknowledge, respond
-from security.policy import SecurityError, owner
+from security.policy import SecurityError, owner, is_security_owner
 from security.audit import embed
 from protection import VERSION as PROTECTION_VERSION
 
@@ -28,8 +27,6 @@ SECTIONS = {
                   'coordinated_window', 'critical_users', 'stability_seconds', 'authorized_bots',
                   'broadcast_count', 'broadcast_window', 'mention_count',
                   'channel_delete_count', 'channel_create_count', 'destructive_window', 'burst_count', 'burst_window'],
-    'verification': ['quarantine_role_id', 'verification_channel_id', 'minimum_stay',
-                     'verification_days', 'quarantine_new'],
     'containment': ['log_channel_id', 'lockdown_channels', 'pause_invites', 'restrict_messages',
                     'block_links', 'strict_spam', 'restrict_mentions', 'slowmode', 'slowmode_seconds', 'observe',
                     'remove_attacker_roles', 'timeout_attackers', 'timeout_minutes'],
@@ -69,10 +66,6 @@ class SettingsModal(discord.ui.Modal, title='Legacy Security • AntiRaid'):
                     state = await self.cog.repo.state(interaction.guild.id)
                     if state['level']:
                         raise SecurityError('Encerre o incidente com /seguranca emergencia acao:encerrar antes de alterar a configuração.')
-                    if {'quarantine_role_id', 'verification_channel_id'} & changes.keys() and any(
-                            changes.get(key, current[key]) != current[key] for key in ('quarantine_role_id', 'verification_channel_id')):
-                        if await self.cog.repo.active_quarantines(interaction.guild.id):
-                            raise SecurityError('Libere as quarentenas pendentes antes de trocar o cargo ou canal de verificação.')
                     merged = {**current, **changes}
                     validate(merged)
                     if any(changes.get(key,current[key]) != current[key] for key in ('channel_delete_count','channel_create_count','destructive_window')):
@@ -101,7 +94,7 @@ class SectionSelect(discord.ui.Select):
     def __init__(self, panel):
         self.panel = panel
         super().__init__(placeholder='Escolha uma seção', options=[discord.SelectOption(label=label, value=key)
-            for key, label in [('detection', 'Detecção de ataques e entradas'), ('verification', 'Quarentena e verificação'),
+            for key, label in [('detection', 'Detecção de ataques e entradas'),
                                ('containment', 'Contenção e observação'), ('recovery', 'Reconstrução pelo template')]])
 
     async def callback(self, interaction):
@@ -139,45 +132,6 @@ class SettingsPanel(discord.ui.View):
             await respond(interaction, 'Não foi possível abrir o painel. Tente novamente.', error=True)
 
 
-class VerificationView(discord.ui.View):
-    def __init__(self, cog):
-        super().__init__(timeout=None)
-        self.cog = cog
-        self.busy = set()
-        self.cooldowns = OrderedDict()
-
-    @discord.ui.button(label='Verificar condições de acesso', style=discord.ButtonStyle.primary,
-                       custom_id='legacy:antiraid:verify:v1')
-    async def verify(self, interaction, button):
-        if not await acknowledge(interaction):
-            return
-        key = (interaction.guild_id, interaction.user.id)
-        now = monotonic()
-        if not interaction.guild or not self.cog.ready or key in self.busy or len(self.busy) >= 64 or now - self.cooldowns.get(key, -100) < 10:
-            await respond(interaction, 'Verificação indisponível ou já em andamento. Aguarde.', error=True)
-            return
-        self.cooldowns[key] = now
-        self.cooldowns.move_to_end(key)
-        while len(self.cooldowns) > 2048:
-            self.cooldowns.popitem(last=False)
-        self.busy.add(key)
-        try:
-            recovery = getattr(self.cog, 'recovery', None)
-            if recovery and await recovery.busy(interaction.guild.id):
-                raise SecurityError('A reconstrução ainda precisa ser concluída ou revisada antes da liberação.')
-            async with self.cog.service.locks[interaction.guild.id % 64]:
-                async with self.cog.repo.guard(interaction.guild.id):
-                    settings = await self.cog.repo.settings(interaction.guild.id)
-                    await self.cog.service.release(interaction.guild, interaction.user.id, settings, automatic=True)
-            await respond(interaction, 'Condições aprovadas. Acesso liberado; a atividade continua sujeita à moderação.')
-        except SecurityError as error:
-            await respond(interaction, str(error), error=True)
-        except Exception:
-            await respond(interaction, 'Verificação incompleta. Solicite revisão à equipe.', error=True)
-        finally:
-            self.busy.discard(key)
-
-
 @app_commands.guild_only()
 class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Proteção contra ataques coordenados • Legacy Security'):
     def __init__(self, bot):
@@ -190,7 +144,6 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
         self.ready = False
         self.queue = asyncio.Queue(maxsize=1500)
         self.workers = []
-        self.view = VerificationView(self)
         self.overflow_at = 0
 
     async def cog_load(self):
@@ -198,7 +151,6 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
             self.ready = await self.repo.verify()
         except Exception:
             log.warning('antiraid_database_unavailable module_disabled=true')
-        self.bot.add_view(self.view)
         if not self.ready:
             log.warning('antiraid_schema_pending module_disabled=true migration=005')
         log.info('antiraid_runtime version=%s schema_ready=%s', PROTECTION_VERSION, self.ready)
@@ -210,7 +162,6 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
 
     async def cog_unload(self):
         self.ready = False
-        self.view.stop()
         for worker in self.workers:
             worker.cancel()
         await asyncio.gather(*self.workers, return_exceptions=True)
@@ -272,6 +223,9 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
     def enqueue(self, item, kind):
         if not self.ready:
             return
+        actor_id = item.id if kind == 'join' else item.author.id
+        if is_security_owner(item.guild, actor_id):
+            return
         try:
             self.queue.put_nowait((item, kind, monotonic()))
         except asyncio.QueueFull:
@@ -304,33 +258,7 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
             if await structural_owner(self.bot, entry.guild.id) != 'antinuke':
                 self.urgent.audit(entry)
 
-    @commands.Cog.listener()
-    async def on_guild_channel_create(self, channel):
-        if not self.ready or isinstance(channel, discord.CategoryChannel) or channel.guild.id in self.recovery.running:
-            return
-        try:
-            async with self.service.locks[channel.guild.id % 64]:
-                async with self.repo.guard(channel.guild.id):
-                    settings = await self.repo.settings(channel.guild.id)
-                    protected_roles = set()
-                    for row in await self.repo.active_quarantines(channel.guild.id):
-                        if row['status'] == 'uncontainable':
-                            continue
-                        profile = await self.repo.action(channel.guild.id, f'quarantine:{row["user_id"]}',
-                                                         'quarantine_roles', 0, row['user_id'])
-                        role = channel.guild.get_role(row['role_id'])
-                        if profile and role is not None:
-                            if role.id not in protected_roles:
-                                await self.service.protect_quarantine_channel(channel, settings, role)
-                                protected_roles.add(role.id)
-                            continue
-                        from antiraid.service import BLOCKED
-                        await self.service.change(channel.guild, settings, f'quarantine:{row["user_id"]}',
-                            'overwrite', channel.id, row['user_id'], BLOCKED)
-        except Exception as error:
-            await self.service.failure(channel.guild, self.service.configs.get(channel.guild.id, DEFAULTS), 'Proteção de novo canal', error)
-
-    @app_commands.command(name='config', description='Configurar limites, quarentena e medidas de contenção')
+    @app_commands.command(name='config', description='Configurar limites e medidas de contenção')
     async def config_panel(self, interaction: discord.Interaction):
         if not await acknowledge(interaction):
             return
@@ -342,7 +270,7 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
             'Selecione uma seção. Os campos e limites estão em docs/ANTIRAID.md.'),
             view=SettingsPanel(self, interaction.user.id, settings), ephemeral=True)
 
-    @app_commands.command(name='enable', description='Ativar proteção no modo configurado e publicar verificação')
+    @app_commands.command(name='enable', description='Ativar proteção no modo configurado')
     async def enable(self, interaction: discord.Interaction):
         if not await acknowledge(interaction):
             return
@@ -350,10 +278,6 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
             async with self.repo.guard(interaction.guild.id):
                 settings = await self.repo.settings(interaction.guild.id)
                 self.service.validate_activation(interaction.guild, settings)
-                verification = interaction.guild.get_channel(settings['verification_channel_id'])
-                await verification.send('**Legacy Security • verificação adicional**\n'
-                    'O botão verifica tempo de permanência e condições de acesso. Casos suspeitos exigem aprovação da equipe.',
-                    view=self.view, allowed_mentions=discord.AllowedMentions.none())
                 await self.repo.update(interaction.guild.id, {'enabled': True})
                 self.service.configs[interaction.guild.id] = {**settings, 'enabled': True}
         await respond(interaction, f'AntiRaid ativado em {interaction.guild.name} (`{interaction.guild.id}`). ' + ('Observação: somente detecção e registros.' if settings['observe'] else 'Contenção automática habilitada.'))
@@ -376,7 +300,7 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
         if not await acknowledge(interaction):
             return
         await self.unlock_guild(interaction, disable=True)
-        await respond(interaction, 'AntiRaid desativado. Quarentenas pendentes continuam disponíveis para revisão.')
+        await respond(interaction, 'AntiRaid desativado.')
 
     @app_commands.command(name='status', description='Consultar ameaça, modo e incidente atual')
     async def status(self, interaction: discord.Interaction):
@@ -415,26 +339,6 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
         await self.unlock_guild(interaction)
         await respond(interaction, 'Lockdown encerrado. Alterações administrativas foram preservadas; confira os registros de recuperação.')
 
-    @app_commands.command(name='quarantine', description='Guardar cargos removíveis e substituir pelo cargo de quarentena')
-    async def quarantine(self, interaction: discord.Interaction, member: discord.Member):
-        if not await acknowledge(interaction):
-            return
-        async with self.service.locks[interaction.guild.id % 64]:
-            async with self.repo.guard(interaction.guild.id):
-                settings = await self.repo.settings(interaction.guild.id)
-                await self.service.quarantine(member, settings, await self.repo.state(interaction.guild.id),
-                    review=True, reason=f'Revisão manual solicitada por {interaction.user.id}')
-        await respond(interaction, 'Solicitação registrada. Confira o resultado da contenção no canal de segurança.')
-
-    @app_commands.command(name='release', description='Aprovar liberação de um membro em quarentena')
-    async def release(self, interaction: discord.Interaction, member: discord.Member):
-        if not await acknowledge(interaction):
-            return
-        async with self.service.locks[interaction.guild.id % 64]:
-            async with self.repo.guard(interaction.guild.id):
-                await self.service.release(interaction.guild, member.id, await self.repo.settings(interaction.guild.id))
-        await respond(interaction, 'Membro liberado após revisão manual.')
-
     @app_commands.command(name='history', description='Consultar os dez incidentes mais recentes')
     async def history(self, interaction: discord.Interaction):
         if not await acknowledge(interaction):
@@ -460,7 +364,7 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
                 f'{sum(r["id"] not in plan["preserved_roles"] for r in plan["roles"])} cargos.\n'
                 f'O template contém {len(source["channels"])} canais e {len(source["roles"])} cargos, incluindo @everyone.\n'
                 f'Canais especiais preservados: {len(plan["preserved_channels"])}.\n'
-                'Mensagens serão perdidas. Cargos do bot, gerenciados e quarentena são preservados; vínculos de poder exigem revisão. Nenhuma alteração foi executada.')
+                'Mensagens serão perdidas. Cargos do bot e gerenciados são preservados; vínculos de poder exigem revisão. Nenhuma alteração foi executada.')
             return
         if not self.recovery.ready:
             raise SecurityError('Aplique as migrations 006 e 008 para habilitar a recuperação automática.')

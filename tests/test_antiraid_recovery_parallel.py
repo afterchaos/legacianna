@@ -113,7 +113,7 @@ class RecoveryParallelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(channel.position, raw['position'])
             if raw.get('parent_id'):
                 self.assertEqual(channel.category_id, ids[str(raw['parent_id'])])
-            self.assertTrue(any(getattr(target, 'id', None) == 2 and overwrite.view_channel is False
+            self.assertFalse(any(getattr(target, 'id', None) == 2 and overwrite.view_channel is False
                                 for target, overwrite in channel.overwrites.items()))
 
     async def test_resuming_legacy_zero_permission_role_applies_template_permissions(self):

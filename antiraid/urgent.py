@@ -12,6 +12,7 @@ from antiraid.rules import DEFAULTS, Evidence
 from automod.rules import broadcasts, link_targets
 from automod.media import rich_message_text
 from protection.common.runtime import cleaner_for
+from security.policy import is_security_owner
 
 
 class UrgentProtection:
@@ -31,7 +32,7 @@ class UrgentProtection:
             mapping.popitem(last=False)
 
     def submit(self, guild, actor_id, lane, signal, count, trigger):
-        if actor_id in {guild.owner_id, self.cog.bot.user.id}:
+        if actor_id == self.cog.bot.user.id or is_security_owner(guild, actor_id):
             return
         key = (lane, guild.id, actor_id)
         if key in self.pending:
@@ -60,6 +61,8 @@ class UrgentProtection:
         if entry.action not in actions:
             return
         actor = getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)
+        if is_security_owner(entry.guild, actor):
+            return
         target = getattr(getattr(entry, 'target', None), 'id', None)
         age = (discord.utils.utcnow() - entry.created_at).total_seconds()
         if actor is None or target is None or not -2 <= age <= 30:
@@ -82,6 +85,8 @@ class UrgentProtection:
             self.submit(entry.guild, actor, 'audit', kind, count, entry.id)
 
     def message(self, message):
+        if is_security_owner(message.guild, message.author.id):
+            return
         config = self.service.configs.get(message.guild.id)
         if config is not None and not config['enabled']:
             return
@@ -119,6 +124,8 @@ class UrgentProtection:
                     cleaner.submit(channel, message_id)
 
     async def process(self, job):
+        if is_security_owner(job.guild, job.actor_id):
+            return
         settings = await self.service.repo.settings(job.guild.id)
         if not settings['enabled']:
             return
@@ -135,7 +142,7 @@ class UrgentProtection:
                     return
                 result = await self.service.containment.apply(member, settings,
                     dict(level=3, incident_id=f'emergency-{job.token}'))
-        # Reporting/quarantine runs later; urgent workers never wait for channel locks.
+        # Reporting runs later; urgent workers never wait for channel locks.
         level = 3 if job.signal in {'channel_delete', 'channel_create'} else 1
         event = SimpleNamespace(guild=job.guild, actor_id=job.actor_id, result=result, token=job.token,
             evidence=Evidence(level, 0, 0, (job.signal,), frozenset({job.actor_id})))

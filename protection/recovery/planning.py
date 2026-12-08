@@ -47,8 +47,6 @@ class RecoveryPlanning:
         if any(c['type'] == 15 for c in source['channels']) and 'COMMUNITY' not in metadata.features:
             raise SecurityError(f'A API não confirmou Comunidade neste servidor ({guild.id}). Ative Comunidade antes de permitir o reset.')
         preserved = {r.id for r in roles if r.managed or r.is_default()} | {r.id for r in me.roles}
-        if any(r.id == settings.get('quarantine_role_id') and not r.managed and not r.permissions.value for r in roles):
-            preserved.add(settings['quarantine_role_id'])
         top = max((r.position for r in roles if r.id in {item.id for item in me.roles}), default=0)
         if any(r.id not in preserved and r.position >= top for r in roles):
             raise SecurityError('Há cargos comuns acima ou na mesma posição do bot. Mova a Legacianna acima deles antes do reset.')
@@ -64,7 +62,7 @@ class RecoveryPlanning:
             raise SecurityError('O template e os canais especiais excedem o limite do servidor.')
         if any(c.get('bitrate', 64000) > metadata.bitrate_limit for c in source['channels'] if c['type'] == 2):
             raise SecurityError('O bitrate do template supera o limite atual do servidor.')
-        excluded = set(attackers) | {row['user_id'] for row in await self.cog.repo.active_quarantines(guild.id)}
+        excluded = set(attackers)
         if len(excluded) + max((len(c.get('permission_overwrites', [])) for c in source['channels']), default=0) > 1000:
             raise SecurityError('As restrições de membros excedem o limite de sobrescritas dos canais.')
         template_roles = {r['name']: str(r['id']) for r in source['roles']}

@@ -8,7 +8,7 @@ from time import monotonic
 import discord
 
 from antiraid.repository import decoded
-from security.policy import SENSITIVE_MASK, SecurityError
+from security.policy import SENSITIVE_MASK, SecurityError, is_security_owner
 from protection.common.actions import power_change, apply_power_change, apply_timeout, exempt
 from protection.common.coordination import coordinator
 
@@ -34,6 +34,8 @@ class AttackerContainment:
         return row
 
     async def apply(self, member, settings, state):
+        if is_security_owner(member.guild, member.id):
+            return None
         if not settings['enabled'] or settings['observe']:
             return None
         async with coordinator(self.service.bot).actor(member.guild.id, member.id):
@@ -100,7 +102,7 @@ class AttackerContainment:
         timeout = 'Desativado na configuração'
         if settings['timeout_attackers']:
             if target.bot:
-                timeout = 'Indisponível para contas de bot; usar retirada de poderes e quarentena'
+                timeout = 'Indisponível para contas de bot; contenção por retirada de poderes'
             elif permissions.administrator:
                 timeout = 'Bloqueado: Administrador ainda ativo'
             elif not me.guild_permissions.moderate_members:

@@ -91,6 +91,8 @@ class AutomodService:
     async def process(self, message, *, edited=False):
         if not accepts_automod(message):
             return
+        if is_security_owner(message.guild, message.author.id):
+            return
         settings = await self.repo.settings(message.guild.id)
         if not settings['enabled']:
             return
@@ -145,6 +147,8 @@ class AutomodService:
         return True
 
     def fast_cleanup(self, message, *, edited=False):
+        if is_security_owner(message.guild, message.author.id):
+            return False
         settings = self.repo.peek_settings(message.guild.id)
         if not settings or not settings['enabled'] or settings['observe'] or self.cleaner is None:
             return False
@@ -177,6 +181,10 @@ class AutomodService:
         return current
 
     async def finish_action(self, job):
+        if is_security_owner(job[0].guild, job[0].author.id):
+            if isinstance(job[5], DeferredCleanup):
+                job[5].cancel()
+            return
         message, settings, finding, number, count, deletion = job
         async with self.locks[message.author.id % len(self.locks)]:
             # Queued jobs must respect a mode change made after their detection.

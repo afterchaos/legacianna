@@ -168,11 +168,14 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('Resultado verificado', fields)
         self.assertIn('sem permissões perigosas', fields['Medidas verificadas'])
 
-    async def test_owner_is_observed_not_punished(self):
+    async def test_owner_is_ignored_without_incident_or_logs(self):
         self.event.user_id=1
         await self.service.process(self.event)
         self.service.containment.apply.assert_not_awaited()
-        self.repo.finish.assert_awaited_with(42,'observed',{})
+        self.repo.record.assert_not_awaited()
+        self.repo.incident.assert_not_awaited()
+        self.repo.finish.assert_not_awaited()
+        self.service.notify.assert_not_awaited()
 
     async def test_unknown_author_only_records(self):
         self.event.user_id=None

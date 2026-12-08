@@ -11,7 +11,7 @@ from protection.common.containment import AttackerContainment
 from antiraid.rules import Detector, LEVELS, server_attack
 from automod.rules import DEFAULTS as SPAM_DEFAULTS, MentionTracker, SpamTracker, link_targets
 from automod.media import rich_message_text
-from security.policy import SecurityError
+from security.policy import SecurityError, is_security_owner
 from antiraid.repository import decoded
 from protection.common.runtime import cleaner_for, accepts_automod
 
@@ -35,6 +35,8 @@ class AntiRaidService(EmergencyService, QuarantineService):
         self.recovery = None
 
     def fast_mentions(self, message):
+        if is_security_owner(message.guild, message.author.id):
+            return
         settings = self.configs.get(message.guild.id)
         if not settings or not settings['enabled'] or settings['observe'] or not settings['restrict_mentions']:
             return
@@ -46,7 +48,7 @@ class AntiRaidService(EmergencyService, QuarantineService):
         cleaner = cleaner_for(self.bot)
         if cleaner is None:
             return
-        # Reuse the bounded cleanup queue; never wait for quarantine or DB locks here.
+        # Reuse the bounded cleanup queue; never wait for containment or DB locks here.
         records = self.ingress_mentions.entries.get((message.guild.id, message.author.id), ())
         for _, message_id, channel_id, _ in records:
             channel = message.channel if channel_id == message.channel.id else self.bot.get_channel(channel_id)
@@ -100,19 +102,14 @@ class AntiRaidService(EmergencyService, QuarantineService):
 
 
     def validate_setup(self, guild, settings):
-        role = guild.get_role(settings['quarantine_role_id'])
-        channel = guild.get_channel(settings['verification_channel_id'])
         logs = guild.get_channel(settings['log_channel_id'])
         me = guild.me
-        if logs is None or channel is None or channel.id == logs.id or role is None:
-            raise SecurityError('Configure canais distintos de verificação e registros e um cargo de quarentena.')
-        if role.is_default() or role.managed or role.permissions.value:
-            raise SecurityError('Use um cargo de quarentena dedicado, sem permissões globais e não gerenciado.')
-        if not isinstance(channel, discord.TextChannel) or not isinstance(logs, discord.TextChannel):
-            raise SecurityError('Os canais de verificação e registros precisam ser de texto.')
-        if me is None or role >= me.top_role or not all((me.guild_permissions.manage_roles,
-                me.guild_permissions.manage_channels, me.guild_permissions.manage_messages)):
-            raise SecurityError('Confira a hierarquia e Gerenciar cargos, canais e mensagens.')
+        if not isinstance(logs, discord.TextChannel) or me is None:
+            raise SecurityError('Configure um canal privado de registros acessível ao bot.')
+        if not me.guild_permissions.manage_messages:
+            raise SecurityError('O bot precisa de Gerenciar mensagens para conter spam.')
+        if settings['remove_attacker_roles'] and not me.guild_permissions.manage_roles:
+            raise SecurityError('A retirada de poderes exige Gerenciar cargos.')
         if settings['pause_invites'] and not me.guild_permissions.manage_guild:
             raise SecurityError('A pausa de convites exige Gerenciar servidor.')
         permissions = logs.permissions_for(me)
@@ -122,7 +119,7 @@ class AntiRaidService(EmergencyService, QuarantineService):
             raise SecurityError('Use um canal de registros privado.')
         if not self.bot.intents.members or not self.bot.intents.message_content:
             raise SecurityError('Ative os intents de membros e conteúdo de mensagens.')
-        return role
+        return None
 
     def validate_activation(self, guild, settings):
         self.validate_setup(guild, settings)
@@ -137,13 +134,11 @@ class AntiRaidService(EmergencyService, QuarantineService):
 
     async def event(self, item, kind, *, observed=None):
         guild = item.guild
+        actor_id = item.id if kind == 'join' else item.author.id
+        if is_security_owner(guild, actor_id):
+            return
         async with self.locks[guild.id % len(self.locks)]:
             settings = await self.repo.settings(guild.id)
-            if kind == 'join':
-                quarantined = await self.repo.quarantine(guild.id, item.id)
-                if quarantined:
-                    async with self.repo.guard(guild.id):
-                        await self.rejoin(item, settings, quarantined)
             if not settings['enabled']:
                 return
             if guild.id not in self.detectors and len(self.detectors) >= 128:
@@ -159,11 +154,9 @@ class AntiRaidService(EmergencyService, QuarantineService):
             mention_action = kind != 'join' and detector.mention_finding is not None and settings['restrict_mentions'] and not settings['observe']
             if mention_action:
                 await self.delete_message(item, settings)
-            need_quarantine = (kind == 'join' and not settings['observe'] and settings['quarantine_new']
-                               and max(state['level'], evidence.level) >= 2)
             keepalive = (evidence.level and (state['level'] < 2 or server_attack(evidence))
                          and monotonic() - self.last_touch.get(guild.id, 0) >= 10)
-            if evidence.level > state['level'] or need_quarantine or mention_action or keepalive:
+            if evidence.level > state['level'] or mention_action or keepalive:
                 async with self.repo.guard(guild.id):
                     state = await self.repo.state(guild.id)
                     entered_raid = state['level'] < 2 and evidence.level >= 2
@@ -176,7 +169,6 @@ class AntiRaidService(EmergencyService, QuarantineService):
                         suspects = set(evidence.suspects) if server_attack(evidence) else set()
                         if mention_action and not getattr(item, 'webhook_id', None):
                             suspects.add(item.author.id)
-                        contained = []
                         for user_id in sorted(suspects)[:100]:
                             member = guild.get_member(user_id)
                             if member is None:
@@ -190,30 +182,21 @@ class AntiRaidService(EmergencyService, QuarantineService):
                             if member.id != user_id:
                                 continue
                             if member:
-                                result = await self.containment.apply(member, settings, state)
-                                if result:
-                                    contained.append(result)
-                                elif server_attack(evidence):
-                                    contained.append((member, None))
+                                await self.containment.apply(member, settings, state)
                         if self.recovery:
                             await self.recovery.schedule(guild, state, evidence)
                         if entered_raid and server_attack(evidence):
                             await self.lockdown(guild, settings, state)
-                        if server_attack(evidence):
-                            for member, permissions in contained:
-                                await self.quarantine(member, settings, state, review=True,
-                                    reason='Atacante identificado por indicadores comportamentais', effective_permissions=permissions)
                         if mention_action and getattr(item, 'webhook_id', None):
                             await self.notify(guild, settings, 'AntiRaid • abuso de menções',
                                 f'Mensagem de webhook `{item.webhook_id}` bloqueada; revise a integração responsável.')
-                        if need_quarantine:
-                            await self.quarantine(item, settings, state, review=item.id in evidence.suspects,
-                                                  reason='Verificação adicional durante atividade incomum')
             if kind == 'message' and state['level'] >= 2 and not settings['observe'] and not mention_action:
                 await self.enforce_message(item, settings)
 
     async def emergency_report(self, event):
         guild = event.guild
+        if is_security_owner(guild, event.actor_id):
+            return
         async with self.locks[guild.id % len(self.locks)]:
             async with self.repo.guard(guild.id):
                 settings = await self.repo.settings(guild.id)
@@ -229,18 +212,6 @@ class AntiRaidService(EmergencyService, QuarantineService):
                     await self.repo.attach_emergency(guild.id, event.actor_id, event.token, state['incident_id'])
                 if self.recovery:
                     await self.recovery.schedule(guild, state, event.evidence)
-                if event.result and not settings['observe'] and (server_attack(event.evidence) or event.result[0].bot):
-                    member, permissions = event.result
-                    await self.quarantine(member, settings, state, review=True,
-                        reason='Ataque estrutural ou spam intenso confirmado', effective_permissions=permissions)
-                elif server_attack(event.evidence) and not settings['observe']:
-                    try:
-                        member = await guild.fetch_member(event.actor_id)
-                    except discord.NotFound:
-                        pass
-                    else:
-                        await self.quarantine(member, settings, state, review=True,
-                            reason='Ataque estrutural confirmado pela auditoria')
 
     async def delete_message(self, message, settings):
         try:
@@ -257,6 +228,8 @@ class AntiRaidService(EmergencyService, QuarantineService):
             await self.failure(message.guild, settings, 'Bloqueio de mensagem abusiva', error)
 
     async def enforce_message(self, message, settings):
+        if is_security_owner(message.guild, message.author.id):
+            return
         automod = self.bot.get_cog('Automod')
         if automod and automod.ready and accepts_automod(message):
             normal = await automod.repo.settings(message.guild.id)
@@ -317,10 +290,10 @@ class AntiRaidService(EmergencyService, QuarantineService):
                         if any(row['status'] in {'pending', 'failed'} for row in pending):
                             await self.notify(guild, settings, 'AntiRaid • revisão necessária',
                                 'Há medidas interrompidas ou com falha. Confira os registros e encerre com /seguranca emergencia acao:encerrar para restaurar.')
-                # A crash may leave a snapshot after the API call but before its acknowledgement.
-                # Restore compares live values, so pending entries are safe to reconcile on unlock.
+                # Retire legacy quarantine restrictions without undoing independent timeouts.
                 for row in await self.repo.active_quarantines(guild.id):
-                    if row['status'] == 'pending':
-                        await self.repo.quarantine_status(guild.id, row['user_id'], 'partial')
-                        await self.notify(guild, settings, 'AntiRaid • quarentena interrompida',
-                            f'Membro `{row["user_id"]}` exige revisão após a reinicialização.')
+                    failures, conflicts = await self.restore(guild, settings, f'quarantine:{row["user_id"]}')
+                    await self.repo.quarantine_status(guild.id, row['user_id'], 'review' if failures or conflicts else 'released')
+                    if failures or conflicts:
+                        await self.notify(guild, settings, 'AntiRaid • revisão necessária',
+                            f'Restrições antigas do membro `{row["user_id"]}` precisam de revisão manual.', category='sistema')

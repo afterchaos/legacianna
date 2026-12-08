@@ -6,9 +6,7 @@ from security.policy import SecurityError, is_security_owner
 
 
 def exempt(guild, user_id, bot_id, *, source):
-    # AntiRaid intentionally also contains a compromised configured Security owner.
-    return user_id in {guild.owner_id, bot_id} or (
-        source != 'antiraid' and is_security_owner(guild, user_id))
+    return user_id == bot_id or is_security_owner(guild, user_id)
 
 
 def position(role):

@@ -11,7 +11,7 @@ from antiraid.repository import AntiRaidRepository
 from antiraid.rules import DEFAULTS, Detector, LEVELS, validate, Evidence
 from antiraid.service import AntiRaidService, BLOCKED, restore_fields
 from automod.rules import DEFAULTS as SPAM_DEFAULTS
-from cogs.antiraid import AntiRaid, SettingsPanel, VerificationView, authorize
+from cogs.antiraid import AntiRaid, SettingsPanel, authorize
 from automod.rules import MentionTracker, SpamTracker
 from security.policy import SecurityError
 
@@ -447,11 +447,13 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.member.remove_roles.assert_not_awaited()
         self.member.timeout.assert_not_awaited()
 
-    async def test_containment_does_not_exempt_security_owner_identity(self):
+    async def test_containment_ignores_security_owner_without_logs(self):
         role = self.attacker_role()
         with patch('config.SECURITY_OWNER_IDS', [self.member.id]):
             await self.service.containment.apply(self.member, self.repo.config, dict(level=2, incident_id=1))
-        self.assertNotIn(role, self.member.roles)
+        self.assertIn(role, self.member.roles)
+        self.member.remove_roles.assert_not_awaited()
+        self.audit.notify.assert_not_called()
 
     async def test_timeout_is_not_reapplied_or_extended(self):
         role = self.attacker_role()
@@ -548,12 +550,12 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.member.timeout.side_effect = timeout
         self.service.lockdown = AsyncMock(side_effect=lockdown)
         for number in range(4):
-            msg = message(number, number+1, '@everyone ' * 6 + 'Payload de ataque coordenado',
+            msg = message(number, number+2, '@everyone ' * 6 + 'Payload de ataque coordenado',
                           self.guild, self.channels[20+number%2])
             msg.mention_everyone = True
             await self.service.event(msg, 'message', observed=number)
         self.assertEqual(calls[:3], ['roles', 'timeout', 'lockdown'])
-        self.assertEqual(self.repo.quarantines[self.member.id]['status'], 'active')
+        self.assertFalse(self.repo.quarantines)
 
     async def test_persist_before_mutation_and_restore(self):
         await self.service.change(self.guild, self.repo.config, 'incident:1', 'slowmode', 20, 0, {'value': 15})
@@ -618,15 +620,13 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.channels[20].overwrites_for(self.member).view_channel)
         self.assertEqual(self.repo.quarantines[2]['status'], 'partial')
 
-    async def test_rejoin_reapplies_quarantine_even_when_detection_disabled(self):
+    async def test_rejoin_never_reapplies_legacy_quarantine(self):
         await self.service.quarantine(self.member, self.repo.config, self.repo.current, review=True, reason='test')
         self.member.roles.remove(self.role)
         self.repo.config['enabled'] = False
         await self.service.event(self.member, 'join')
-        self.assertIn(self.role, self.member.roles)
-        self.assertFalse(self.channels[20].overwrites_for(self.role).send_messages)
-        await self.service.release(self.guild, 2, self.repo.config)
         self.assertNotIn(self.role, self.member.roles)
+        self.assertFalse(self.channels[20].overwrites_for(self.role).send_messages)
 
     async def test_admin_is_reported_uncontainable_not_immune(self):
         self.member.guild_permissions.administrator = True
@@ -637,14 +637,12 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.audit.notify.assert_called()
         self.member.add_roles.assert_not_awaited()
 
-    async def test_hierarchy_and_dedicated_role_validation(self):
+    async def test_activation_does_not_require_a_quarantine_role_or_verifier(self):
+        self.repo.config.update(quarantine_role_id=None, verification_channel_id=None)
+        self.service.validate_setup(self.guild, self.repo.config)
         self.role.permissions.administrator = True
-        with self.assertRaises(SecurityError):
-            self.service.validate_setup(self.guild, self.repo.config)
-        self.role.permissions.administrator = False
         self.role.position = 15
-        with self.assertRaises(SecurityError):
-            self.service.validate_setup(self.guild, self.repo.config)
+        self.service.validate_setup(self.guild, self.repo.config)
 
     async def test_automatic_release_conditions_and_no_human_claim(self):
         await self.service.quarantine(self.member, self.repo.config, self.repo.current, review=False, reason='test')
@@ -1002,20 +1000,13 @@ class RepositoryAndCommandTests(unittest.IsolatedAsyncioTestCase):
             await authorize(cog, interaction)
             self.assertIn('trust_level>=2', pool.fetchval.call_args.args[0])
 
-    async def test_verification_view_persistent_and_repeated_interaction_protected(self):
-        cog = NS(ready=True)
-        view = VerificationView(cog)
-        self.assertTrue(view.is_persistent())
-        view.cooldowns[(10, 2)] = __import__('time').monotonic()
-        interaction = NS(guild=NS(id=10), guild_id=10, user=NS(id=2),
-            response=NS(is_done=Mock(return_value=True)), followup=NS(send=AsyncMock()))
-        await view.verify.callback(interaction)
-        interaction.followup.send.assert_awaited_once()
-        view.stop()
+    async def test_verification_view_is_removed(self):
+        import cogs.antiraid as module
+        self.assertFalse(hasattr(module, 'VerificationView'))
 
     async def test_all_requested_commands_are_registered(self):
         self.assertEqual({command.name for command in AntiRaid.__cog_app_commands__},
-            {'config', 'enable', 'disable', 'status', 'lockdown', 'unlock', 'quarantine', 'release', 'history', 'test', 'recovery'})
+            {'config', 'enable', 'disable', 'status', 'lockdown', 'unlock', 'history', 'test', 'recovery'})
 
     def test_restore_only_owned_fields(self):
         values, conflicts = restore_fields({'send_messages': True, 'connect': False, 'attach_files': True},

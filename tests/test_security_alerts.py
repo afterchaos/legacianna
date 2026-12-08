@@ -153,17 +153,18 @@ class GroupedAlertTests(unittest.IsolatedAsyncioTestCase):
             await guard.role(before_role,fixture.role,self.now)
             await guard.member(before_member,fixture.target,self.now)
         await self.drain()
-        self.assertEqual(self.channel.send.await_count, 1 if actor_id == fixture.guild.owner_id else 2)
+        self.assertEqual(self.channel.send.await_count, 0 if actor_id == fixture.guild.owner_id else 2)
         actions = [row[2] for row in fixture.repo.logs]
-        self.assertIn('sensitive_role_created', actions)
-        self.assertIn('role_position_changed', actions)
         if actor_id != fixture.guild.owner_id:
+            self.assertIn('sensitive_role_created', actions)
+            self.assertIn('role_position_changed', actions)
             fixture.target.remove_roles.assert_awaited_once()
             self.assertIn('protected_role_reversal', actions)
         else:
             fixture.target.remove_roles.assert_not_awaited()
+            self.assertEqual(actions, [])
 
-    async def test_real_owner_sequence_one_notice_and_individual_audits(self):
+    async def test_real_owner_sequence_has_no_notice_or_individual_audits(self):
         await self.check_owner_and_nonowner_sequence(1)
 
     async def test_nonowner_sequence_one_notice_and_containment_still_runs(self):
@@ -209,7 +210,7 @@ class GroupedAlertTests(unittest.IsolatedAsyncioTestCase):
         await fixture.asyncSetUp()
         fixture.service.audit=self.audit
         fixture.repo.protection={'requires_approval':True}
-        entry=NS(id=1234,target=NS(id=20),user=NS(id=1),created_at=self.now,
+        entry=NS(id=1234,target=NS(id=20),user=NS(id=3),created_at=self.now,
                  before=NS(position=3),after=NS(position=30))
         calls=[]
         async def audit_logs(**kwargs):

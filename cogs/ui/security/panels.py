@@ -6,7 +6,7 @@ from security.audit import embed
 from security.policy import SecurityError, owner
 
 LABELS = {'home': 'Visão geral', 'mensagens': 'Mensagens', 'antiraid': 'Entradas e ataques coordenados',
-          'cargos': 'Cargos protegidos', 'quarentena': 'Quarentena', 'recovery': 'Recuperação', 'antinuke': 'Proteção administrativa',
+          'cargos': 'Cargos protegidos', 'recovery': 'Recuperação', 'antinuke': 'Proteção administrativa',
           'emergencia': 'Emergência compartilhada'}
 NUMBERS = {
     'spam': ('mensagens', 'Flood e menções', [('flood_count', 'Mensagens para detectar flood'), ('window_seconds', 'Janela de mensagens (segundos)'),
@@ -21,7 +21,6 @@ NUMBERS = {
     'containment': ('antiraid', 'AntiRaid: contenção de mensagens', [('timeout_minutes', 'Timeout do atacante (minutos)'),
         ('broadcast_count', 'Mensagens com everyone/here'), ('broadcast_window', 'Janela de everyone/here (segundos)'), ('mention_count', 'Menções por mensagem')]),
     'emergency': ('antiraid', 'Emergência compartilhada: slowmode', [('slowmode_seconds', 'Slowmode durante emergência (segundos)')]),
-    'verification': ('antiraid', 'Quarentena e verificação', [('minimum_stay', 'Permanência mínima (segundos)'), ('verification_days', 'Idade mínima da conta (dias)')]),
     'roles': ('cargos', 'Timeouts e cargos sem AntiNuke ativo', [('mass_threshold', 'Ações por tipo em 15 segundos')]),
     'recovery': ('antiraid', 'Reset por template: espera de estabilidade', [('recovery_quiet_seconds', 'Sem atividade antes do reset (segundos)')]),
 }
@@ -30,8 +29,7 @@ FEATURES = {
     'emergencia': [('pause_invites', 'Pausar convites na emergência'), ('restrict_messages', 'Restringir envio nos canais escolhidos'),
         ('restrict_mentions', 'Restringir menções nos canais escolhidos'), ('slowmode', 'Aplicar slowmode nos canais escolhidos')],
     'antiraid': [('block_links', 'Bloquear links durante raid'), ('strict_spam', 'Apertar limites durante raid'),
-        ('remove_attacker_roles', 'Retirar poderes por ataque de mensagens'), ('timeout_attackers', 'Timeout por ataque de mensagens'),
-        ('quarantine_new', 'Verificar entradas durante raid confirmada')],
+        ('remove_attacker_roles', 'Retirar poderes por ataque de mensagens'), ('timeout_attackers', 'Timeout por ataque de mensagens')],
     'cargos': [('block_admin_activation', 'Conter ativação indevida de Administrador')],
 }
 
@@ -67,33 +65,18 @@ class SetupPicker(discord.ui.ChannelSelect):
         await interaction.response.edit_message(content=self.wizard.summary(), allowed_mentions=discord.AllowedMentions.none())
 
 
-class QuarantinePicker(discord.ui.RoleSelect):
-    def __init__(self, wizard):
-        self.wizard = wizard
-        super().__init__(placeholder='Cargo dedicado de quarentena, sem permissões', row=2)
-
-    async def callback(self, interaction):
-        self.wizard.values['quarantine'] = self.values[0].id
-        await interaction.response.edit_message(content=self.wizard.summary(), allowed_mentions=discord.AllowedMentions.none())
-
-
 class SetupWizard(OwnedView):
     def __init__(self, cog, user_id, settings):
         super().__init__(cog, user_id)
         anti = settings['antiraid']
-        self.values = dict(logs=anti['log_channel_id'], verification=anti['verification_channel_id'],
-                           quarantine=anti['quarantine_role_id'], lockdown=list(anti['lockdown_channels']))
+        self.values = dict(logs=anti['log_channel_id'], lockdown=list(anti['lockdown_channels']))
         self.add_item(SetupPicker(self, 'logs', 'Canal privado geral (fallback dos registros)', 0))
-        self.add_item(SetupPicker(self, 'verification', 'Canal de verificação, distinto dos registros', 1))
-        self.add_item(QuarantinePicker(self))
         self.add_item(SetupPicker(self, 'lockdown', 'Canais que serão restringidos durante uma raid', 3, multi=True))
 
     def summary(self):
         values = self.values
         return ('**Configuração guiada**\n'
             f'Registros gerais: {"<#" + str(values["logs"]) + ">" if values["logs"] else "não escolhido"}\n'
-            f'Verificação: {"<#" + str(values["verification"]) + ">" if values["verification"] else "não escolhido"}\n'
-            f'Quarentena: {"<@&" + str(values["quarantine"]) + ">" if values["quarantine"] else "não escolhido"}\n'
             f'Lockdown: {len(values["lockdown"])} canais.\n'
             'Selecione os recursos e salve. Os destinos por categoria ficam em Canais de logs no painel. O modo e a reconstrução são configurados separadamente.')
 
@@ -102,7 +85,7 @@ class SetupWizard(OwnedView):
         if not await acknowledge(interaction):
             return
         await self.cog.configuration.setup(interaction.guild, interaction.user, **self.values)
-        await respond(interaction, 'Canais e cargo salvos nos três módulos. Use /seguranca modo para escolher observar ou proteger.')
+        await respond(interaction, 'Canais salvos. Escolha o modo da proteção no painel.')
 
 
 class NumericModal(discord.ui.Modal):
@@ -226,7 +209,6 @@ class SecurityPanel(OwnedView):
             'mensagens': 'Conteúdo, links, palavras e infrações individuais de pessoas. Bots e webhooks são fiscalizados pelo AntiRaid.',
             'antiraid': 'Entradas, bots maliciosos e spam coordenado. Quando AntiNuke protege, limites administrativos ficam em /antinuke limits; os limites estruturais do AntiRaid servem de fallback.',
             'cargos': 'Autorizações individuais de cargos protegidos e reversão de timeouts abusivos. Ataques administrativos ficam no AntiNuke ativo; os controles antigos servem de fallback.',
-            'quarentena': 'Use /seguranca quarentena para restringir ou liberar um membro. A verificação pública não concede liberação automática a suspeitos.',
             'recovery': 'Use /seguranca recuperacao e escolha a origem: backup real preserva recursos extras legítimos; template faz reset completo e apaga mensagens. Reset automático fica suspenso enquanto AntiNuke protege. Reset manual exige confirmação.',
             'emergencia': 'Uma única configuração para AntiRaid e AntiNuke: convites, canais, menções e slowmode. Cada módulo mantém sua própria solicitação de lockdown. Use /seguranca emergencia para conter ou revisar a solicitação.',
         }
@@ -326,33 +308,6 @@ class SecurityPanel(OwnedView):
                 ephemeral=True, view=SettingsPanel(cog, self.user_id, settings))
         else:
             raise SecurityError('Selecione Mensagens ou AntiRaid para as opções avançadas.')
-
-    @discord.ui.button(label='Publicar botão de verificação', row=3)
-    async def publish_verification(self, interaction, button):
-        if not await acknowledge(interaction):
-            return
-        anti = await self.cog.anti_access(interaction)
-        async with anti.service.locks[interaction.guild.id % 64]:
-            async with anti.repo.guard(interaction.guild.id):
-                settings = await anti.repo.settings(interaction.guild.id)
-                anti.service.validate_setup(interaction.guild, settings)
-                channel = interaction.guild.get_channel(settings['verification_channel_id'])
-                message = None
-                if settings.get('verification_message_id'):
-                    try:
-                        message = await channel.fetch_message(settings['verification_message_id'])
-                    except discord.NotFound:
-                        pass
-                text = '**Verificação de acesso**\nUse o botão para verificar as condições de entrada. Casos suspeitos exigem revisão da equipe.'
-                if message:
-                    if message.author.id != self.cog.bot.user.id:
-                        raise SecurityError('A mensagem de verificação salva não pertence ao bot.')
-                    await message.edit(content=text, view=anti.view, allowed_mentions=discord.AllowedMentions.none())
-                else:
-                    message = await channel.send(text, view=anti.view, allowed_mentions=discord.AllowedMentions.none())
-                await anti.repo.update(interaction.guild.id, {'verification_message_id': message.id})
-                anti.service.configs[interaction.guild.id] = {**settings, 'verification_message_id': message.id}
-        await respond(interaction, 'Botão de verificação publicado ou atualizado. O modo de proteção foi preservado.')
 
     @discord.ui.button(label='Canais de logs', style=discord.ButtonStyle.primary, row=3)
     async def logs(self, interaction, button):

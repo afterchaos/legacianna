@@ -31,9 +31,8 @@ class IndependentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job['status'], 'completed', job.get('error'))
         operations = job['progress']['operations']
         self.assertIn(operations['log_channel_id'], self.guild.channels)
-        self.assertIn(operations['verification_channel_id'], self.guild.channels)
-        self.assertNotEqual(operations['log_channel_id'], operations['verification_channel_id'])
-        self.assertEqual(self.guild.roles[operations['quarantine_role_id']].permissions.value, 0)
+        self.assertIsNone(operations['verification_channel_id'])
+        self.assertIsNone(operations['quarantine_role_id'])
         self.assertFalse(self.fixture.config['enabled'])
         self.assertFalse(self.fixture.config['recovery_enabled'])
         self.assertEqual(job['progress']['manual_requested_by'], 1)

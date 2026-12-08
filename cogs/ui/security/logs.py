@@ -11,7 +11,7 @@ class LogCategorySelect(discord.ui.Select):
         self.panel = panel
         super().__init__(placeholder='Qual tipo de registro?', row=0, options=[
             discord.SelectOption(label=label, value=key, default=key == panel.category)
-            for key, label in CATEGORIES.items()])
+            for key, label in CATEGORIES.items() if key != 'quarentena'])
 
     async def callback(self, interaction):
         self.panel.category = self.values[0]
@@ -68,6 +68,8 @@ class LogChannelsPanel(OwnedView):
     def summary(self):
         lines = ['**Canais de logs por categoria**', 'Escolha a categoria, selecione um canal privado e salve.']
         for key, label in CATEGORIES.items():
+            if key == 'quarentena':
+                continue
             channel = f'<#{self.routes[key]}>' if key in self.routes else 'canal geral do módulo'
             if key not in self.routes:
                 alternative=next((self.routes[name] for name in RELATED_CATEGORIES.get(key,()) if name in self.routes),None)
@@ -75,7 +77,7 @@ class LogChannelsPanel(OwnedView):
                     channel=f'<#{alternative}> (alternativa configurada)'
             marker = ' • alteração pendente' if key in self.changes else ''
             lines.append(f'**{label}:** {channel}{marker}')
-        lines.append('Sem destino próprio, administração e punições priorizam canais relacionados antes do geral. O geral não é usado se estiver reservado a outra categoria. Sem canal válido, consulte o histórico. Canais de verificação não podem receber logs.')
+        lines.append('Sem destino próprio, administração e punições priorizam canais relacionados antes do geral. O geral não é usado se estiver reservado a outra categoria. Sem canal válido, consulte o histórico.')
         return '\n'.join(lines)
 
     @discord.ui.button(label='Salvar canais de logs', style=discord.ButtonStyle.success, row=2)

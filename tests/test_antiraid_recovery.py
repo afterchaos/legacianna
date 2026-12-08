@@ -303,9 +303,9 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.engine.repo.job['status'], 'completed', self.engine.repo.job.get('error'))
         self.assertFalse({110, 111, 112} & self.guild.channels.keys())
         self.assertFalse({20, 22} & self.guild.roles.keys())
-        self.assertTrue({10, 21, 999} <= self.guild.roles.keys())
+        self.assertTrue({10, 999} <= self.guild.roles.keys())
         self.assertEqual(self.guild.name, 'Restored')
-        self.assertEqual(len(self.guild.channels), 6)
+        self.assertEqual(len(self.guild.channels), 5)
         self.assertTrue(any(r.name == 'Member' for r in self.guild.members[3].roles))
         self.assertFalse(any(r.permissions.administrator for r in self.guild.members[3].roles))
         self.assertFalse(any(r.name in {'Member', 'Admin'} for r in self.guild.members[2].roles))
@@ -440,25 +440,15 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.engine.schedule(self.guild, self.state, Evidence(3, 20, 0, ('channel_delete',), frozenset({2})))
         self.assertEqual(self.engine.repo.job['id'], 1)
 
-    async def test_created_quarantine_overwrites_are_releasable(self):
-        from antiraid.service import restore_fields
-        await self.run_job()
-        self.assertEqual(len(self.cog.quarantine_journal), 5)
-        for (channel_id, user_id), applied in self.cog.quarantine_journal.items():
-            values, conflicts = restore_fields(applied, {key: None for key in applied}, applied)
-            self.assertFalse(conflicts)
-            self.assertTrue(all(value is None for value in values.values()))
-        verification_id = self.config['verification_channel_id']
-        self.assertTrue(self.cog.quarantine_journal[(verification_id, 2)]['view_channel'])
-
-    async def test_missing_quarantine_role_is_recreated_without_power(self):
+    async def test_reset_does_not_create_quarantine_or_verification(self):
         self.guild.roles.pop(21)
         await self.run_job()
         self.assertEqual(self.engine.repo.job['status'], 'completed', self.engine.repo.job['error'])
-        role = self.guild.roles[self.config['quarantine_role_id']]
-        self.assertEqual(role.permissions.value, 0)
-        self.assertIn(role, self.guild.members[2].roles)
-        self.cog.repo.snapshot.assert_awaited()
+        self.assertFalse(self.cog.quarantine_journal)
+        operations = self.engine.repo.job['progress']['operations']
+        self.assertIsNone(operations['quarantine_role_id'])
+        self.assertIsNone(operations['verification_channel_id'])
+        self.cog.repo.snapshot.assert_not_awaited()
 
     async def test_permission_mismatch_does_not_transfer_role_authorizations(self):
         self.guild.roles[20].name = 'Admin'

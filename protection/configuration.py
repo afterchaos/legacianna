@@ -103,6 +103,9 @@ class ProtectionConfiguration:
         if state['level'] and any(key not in {'enabled', 'observe', 'recovery_enabled'} for key in changes.get('antiraid', {})):
             raise SecurityError('Encerre o incidente antes de alterar limites, canais ou reconstrução.')
         anti_changes = changes.get('antiraid', {})
+        if set(anti_changes) & {'quarantine_role_id', 'verification_channel_id', 'verification_message_id',
+                                'quarantine_new', 'verify_alert', 'minimum_stay', 'verification_days'}:
+            raise SecurityError('Quarentena e verificação de segurança foram removidas.')
         structural_changes = {'channel_delete_count', 'channel_create_count', 'destructive_window'}
         if any(key in anti_changes and anti_changes[key] != current['antiraid'][key] for key in structural_changes):
             nuke = self.optional().get('antinuke')
@@ -110,10 +113,6 @@ class ProtectionConfiguration:
                 settings = {**await nuke.repo.settings(guild.id), **changes.get('antinuke', {})}
                 if settings['enabled'] and not settings['observe']:
                     raise SecurityError('A proteção administrativa está responsável pela estrutura. Ajuste seus limites no painel; os limites estruturais de entradas são apenas fallback.')
-        if any(key in anti_changes and anti_changes[key] != current['antiraid'][key]
-               for key in ('quarantine_role_id', 'verification_channel_id')):
-            if await anti.repo.active_quarantines(guild.id):
-                raise SecurityError('Libere as quarentenas pendentes antes de trocar o cargo ou a verificação.')
         for area, values in changes.items():
             if area not in (*AREAS, *OPTIONAL_AREAS):
                 raise SecurityError('Área de proteção inválida.')
@@ -142,7 +141,7 @@ class ProtectionConfiguration:
                         if nuke_settings['enabled'] and not nuke_settings['observe'] and nuke_settings['lockdown']:
                             anti.service.validate_lockdown(guild, merged)
                 if values and set(values) <= {'recovery_enabled', 'recovery_quiet_seconds', 'recovery_require_structure'}:
-                    # Recovery creates its operational resources; quarantine setup belongs to protection activation.
+                    # Recovery creates its own operational log channel.
                     if values.get('recovery_enabled') is True:
                         nuke = self.optional().get('antinuke')
                         if nuke:
@@ -159,10 +158,9 @@ class ProtectionConfiguration:
                 raise SecurityError('Use uma opção de modo válida.')
             if area == 'cargos' and 'log_channels' in values:
                 routes = validate_routes(values['log_channels'])
-                verification = changes.get('antiraid', {}).get('verification_channel_id', current['antiraid']['verification_channel_id'])
                 for channel_id in routes.values():
-                    if channel_id == verification or not private_log_channel(guild, guild.get_channel(channel_id)):
-                        raise SecurityError('Escolha canais de logs privados, acessíveis ao bot e distintos da verificação.')
+                    if not private_log_channel(guild, guild.get_channel(channel_id)):
+                        raise SecurityError('Escolha canais de logs privados e acessíveis ao bot.')
             if merged['enabled']:
                 issues = self.issues(guild, area, merged)
                 if issues:
@@ -239,22 +237,15 @@ class ProtectionConfiguration:
         selected = (*AREAS, *self.optional()) if area == 'todos' else ('cargos', 'antinuke') if area == 'administracao' else [area]
         await self.update(guild, actor, {name: dict(values) for name in selected}, mode_change=True)
 
-    async def setup(self, guild, actor, *, logs, verification, quarantine, lockdown):
+    async def setup(self, guild, actor, *, logs, lockdown):
         current = await self.read(guild.id)
-        if verification in current['cargos'].get('log_channels', {}).values():
-            raise SecurityError('O canal de verificação não pode ser um canal de logs por categoria.')
-        anti = {**current['antiraid'], 'log_channel_id': logs, 'verification_channel_id': verification,
-                'quarantine_role_id': quarantine, 'lockdown_channels': lockdown}
+        anti = {**current['antiraid'], 'log_channel_id': logs, 'lockdown_channels': lockdown}
         if not private_log_channel(guild, guild.get_channel(logs)):
-            raise SecurityError('O canal de registros precisa ser privado e acessível ao bot.')
+            raise SecurityError('Escolha um canal privado de registros.')
         self.components()['antiraid'].service.validate_setup(guild, anti)
-        for number in lockdown:
-            channel = guild.get_channel(number)
-            import discord
-            if not isinstance(channel, (discord.TextChannel, discord.ForumChannel)) or number in {logs, verification}:
-                raise SecurityError('Lockdown aceita canais de texto/fórum distintos dos registros e verificação.')
+        self.components()['antiraid'].service.validate_lockdown(guild, anti)
         await self.update(guild, actor, {'mensagens': {'log_channel_id': logs}, 'cargos': {'log_channel_id': logs},
-            'antiraid': {key: anti[key] for key in ('log_channel_id', 'verification_channel_id', 'quarantine_role_id', 'lockdown_channels')}})
+            'antiraid': {key: anti[key] for key in ('log_channel_id', 'lockdown_channels')}})
 
     async def history(self, guild_id, *, user_id=None, source='todos'):
         # Existing journals stay authoritative; no migration or deletion of historical records.

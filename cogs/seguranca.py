@@ -61,7 +61,7 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
         await interaction.followup.send(view.summary(), view=view, ephemeral=True,
             allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(name='configurar', description='Escolher canais, cargo de quarentena e canais de lockdown')
+    @app_commands.command(name='configurar', description='Escolher canais de registros e de lockdown')
     async def setup_panel(self, interaction: discord.Interaction):
         await self.open_setup(interaction)
 
@@ -131,7 +131,7 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
         async def apply(source):
             await self.configuration.set_mode(source.guild, source.user, modo, area)
             area_label={'todos':'todas as proteções','administracao':'proteção administrativa e cargos','antinuke':'proteção administrativa','cargos':'cargos protegidos','mensagens':'mensagens','antiraid':'entradas e ataques coordenados'}[area]
-            await respond(source, f'Modo salvo: {modo} • {area_label}.\nA alteração não inicia recuperação nem libera quarentenas. Consulte /seguranca status.')
+            await respond(source, f'Modo salvo: {modo} • {area_label}.\nA alteração não inicia recuperação. Consulte /seguranca status.')
         nuke = self.configuration.optional().get('antinuke')
         if nuke and area in {'todos', 'antinuke', 'administracao'}:
             await nuke.access(interaction, change=True)
@@ -208,15 +208,6 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
         callback = anti.lockdown if acao == 'conter' else anti.unlock
         await callback.callback(anti, interaction)
 
-    @app_commands.command(name='quarentena', description='Restringir ou liberar um membro após revisão')
-    @app_commands.choices(acao=options([('restringir', 'Restringir membro'), ('liberar', 'Liberar após revisão')]))
-    async def quarantine(self, interaction: discord.Interaction, membro: discord.Member, acao: str):
-        if acao not in {'restringir', 'liberar'}:
-            raise SecurityError('Ação de quarentena inválida.')
-        anti = await self.anti_access(interaction)
-        callback = anti.quarantine if acao == 'restringir' else anti.release
-        await callback.callback(anti, interaction, membro)
-
     @app_commands.command(name='recuperacao', description='Central de recuperação: backup real ou reset pelo template')
     @app_commands.choices(acao=options([('preview', 'Prévia sem alterações'), ('status', 'Estado'), ('retry', 'Retomar'),
         ('cancel', 'Cancelar próximas etapas'), ('iniciar', 'Reconstruir agora pelo template (reset)'),
@@ -280,7 +271,7 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
                     number = await anti.recovery.repo.manual(interaction.guild.id, anti.recovery.template, interaction.user.id, attackers)
             await anti.service.notify(interaction.guild, settings, 'Recuperação • reconstrução manual confirmada',
                 f'Trabalho #{number} autorizado por `{interaction.user.id}`. Os recursos operacionais serão criados automaticamente.')
-            await respond(interaction, f'Reconstrução #{number} agendada. Canais operacionais e quarentena serão criados automaticamente. Acompanhe /seguranca recuperacao acao:status.')
+            await respond(interaction, f'Reconstrução #{number} agendada. O canal de registros será criado automaticamente. Acompanhe /seguranca recuperacao acao:status.')
             return
         if acao in {'autorizar', 'desautorizar'}:
             owner(interaction.guild, interaction.user.id)

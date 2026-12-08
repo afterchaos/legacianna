@@ -14,7 +14,7 @@ from security.administration.rules import classify, changed_fields, detect, Dete
 from protection.common.coordination import coordinator
 from protection.common import lockdown
 from protection.common.journal import ActionJournal
-from security.policy import SecurityError, SENSITIVE_MASK
+from security.policy import SecurityError, SENSITIVE_MASK, is_security_owner
 
 log = logging.getLogger('legacianna.antinuke')
 
@@ -64,7 +64,7 @@ class AntiNukeService:
             return
         guild = entry.guild
         actor = getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)
-        if actor == self.bot.user.id:
+        if actor == self.bot.user.id or is_security_owner(guild, actor):
             return
         now = discord.utils.utcnow()
         occurred = getattr(entry, 'created_at', now)

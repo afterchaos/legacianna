@@ -10,20 +10,21 @@ Abra `/seguranca painel`. A tela tem dois menus: escolha a área e depois a aç�
 | Configurações | Canal geral, destinos por categoria, filtros, limites, ajustes técnicos e simulações |
 | Recuperação | Backups, restauração de uma cópia real, reset pelo template, frequência/retenção e acompanhamento |
 | Emergência | Conter ataque, revisar liberação, escolher canais e regras compartilhadas |
-| Membros e cargos | Cargos protegidos, permissões por pessoa, manutenção, quarentena e verificação |
+| Membros e cargos | Cargos protegidos, permissões por pessoa e manutenção |
 | Histórico | Ocorrências e estado detalhado |
 
 A tela principal não mostra uma grade de botões. Formulários específicos só abrem depois de escolher uma ação.
 
 ## Configuração inicial
 
-1. Em **Configurações → Canal geral de registros**, escolha um canal privado acessível ao bot. Esse passo não exige verificação nem cargo de quarentena.
+1. Em **Configurações → Canal geral de registros**, escolha um canal privado acessível ao bot.
 2. Se quiser separar os registros, use **Destinos dos registros por categoria**. Destinos vazios usam alternativas relacionadas ou o canal geral, desde que ele não esteja reservado a outra categoria. Se nenhum destino privado estiver disponível, consulte `/seguranca historico` e corrija o canal no painel.
 
 Um evento isolado mantém seu título, descrição e resultado. Sequências relacionadas atualizam o mesmo aviso, sem resumos de apenas um evento. A contenção administrativa reúne as medidas verificadas em um único relatório; o executor mantém a auditoria no banco sem publicar outro relatório. No AutoMod, filtro e punição compartilham um aviso quando ambos têm o mesmo destino; canais distintos recebem os detalhes de sua própria categoria.
 3. Em **Proteção → Alterar modo das proteções**, escolha uma proteção e um modo. Revise a confirmação antes de salvar.
 4. Em **Recuperação**, crie a primeira cópia de uma estrutura saudável. Ative backups automáticos se desejar.
-5. Configure quarentena/verificação apenas se for usar esses recursos. A recuperação cria os recursos operacionais necessários ao reset sem exigir configuração prévia.
+
+A quarentena e a verificação de acesso foram removidas. A proteção usa exclusão de mensagens, timeout, retirada de poderes e emergência. A recuperação cria apenas o canal de registros quando necessário. No reinício, restrições antigas são restauradas com base no journal, sem remover timeouts independentes nem devolver poderes perigosos. Conflitos ficam para revisão nos logs de sistema.
 
 A proteção administrativa e a validação de cargos são alteradas juntas pelo seletor do painel. Os registros individuais e autorizações existentes são preservados. Os nomes antigos de tabelas e IDs internos não precisam ser configurados pelo usuário.
 
@@ -35,7 +36,7 @@ Resultados de retirada de poderes/timeout usam **Punições e retirada de podere
 - **Somente observar:** detecta e registra sem aplicar suas punições automáticas.
 - **Proteger:** aplica medidas configuradas, respeitando permissões e hierarquia.
 
-A escolha **Todas** altera as proteções disponíveis em uma única transação. Mudar o modo não inicia recuperação nem libera quarentenas ou solicitações de emergência pendentes. Autorizações e manutenção ficam em Membros e cargos, em um único cadastro compartilhado.
+A escolha **Todas** altera as proteções disponíveis em uma única transação. Mudar o modo não inicia recuperação nem libera solicitações de emergência pendentes. Autorizações e manutenção ficam em Membros e cargos, em um único cadastro compartilhado.
 
 Backups automáticos têm configuração própria em Recuperação. Desligar a detecção administrativa não desliga uma política de backup já ativa. Novos servidores começam sem backups automáticos até a ativação explícita; instalações antigas que já os executavam mantêm sua política ao trocar o modo.
 
@@ -43,7 +44,7 @@ Backups automáticos têm configuração própria em Recuperação. Desligar a d
 
 **Backup real:** recupera a estrutura salva, recriando o que falta e corrigindo os itens do plano. Recursos extras legítimos são preservados. Escolha a cópia pelo menu para abrir a prévia. A execução só começa após a confirmação.
 
-**Reset pelo template:** substitui canais e cargos comuns usando o template fixo `qUBprXShaCNH`, com perda de mensagens dos canais substituídos. O painel mostra a prévia e depois uma confirmação explícita de reset completo. Não exige ativar a proteção nem cadastrar canais/quarentena previamente. Exige migration 009, Administrador, hierarquia suficiente, estabilidade, vagas e Comunidade quando necessária.
+**Reset pelo template:** substitui canais e cargos comuns usando o template fixo `qUBprXShaCNH`, com perda de mensagens dos canais substituídos. O painel mostra a prévia e depois uma confirmação explícita de reset completo. Não exige ativar a proteção nem cadastrar canais previamente. Exige migration 009, Administrador, hierarquia suficiente, estabilidade, vagas e Comunidade quando necessária.
 
 O reset automático é uma opção avançada separada, desautorizada por padrão. Não é necessário para backup nem reset manual. Fica suspenso quando a proteção administrativa assume a estrutura.
 
@@ -51,7 +52,7 @@ Use **Acompanhar ou retomar recuperação** para ver progresso, retomar um traba
 
 ## Emergência
 
-Há uma área e uma configuração compartilhada para convites, canais, menções e slowmode. O controle administrativo pode usar apenas pausa de convites; não precisa validar quarentena/verificação para isso. A contenção administrativa retira cargos perigosos, preservando cargos comuns sem poderes.
+Há uma área e uma configuração compartilhada para convites, canais, menções e slowmode. O controle administrativo pode usar apenas pausa de convites; usa a mesma configuração de emergência. A contenção administrativa retira cargos perigosos, preservando cargos comuns sem poderes.
 
 Contenção individual e lockdown são decisões diferentes. Uma concessão indevida de cargo protegido, um bot adicionado ou uma alteração isolada de permissões/regra pode conter o responsável e gerar registro, mas não bloqueia o servidor inteiro. Repetir alterações no mesmo alvo também não comprova ataque em massa.
 
@@ -72,11 +73,13 @@ Cada causa mantém sua solicitação pendente. Uma revisão não libera uma prot
 | `/seguranca recuperacao` | Acesso rápido à recuperação, com origem explícita |
 | `/seguranca filtro` | Importar listas por arquivo |
 
-Os antigos grupos `/antinuke`, `/antiraid`, `/automod` e `/painel` não são publicados. Configuração, modos, quarentena e simulações ficam no painel. Os callbacks antigos continuam internos para compatibilidade, sem aparecer como comandos adicionais.
+Os antigos grupos `/antinuke`, `/antiraid`, `/automod` e `/painel` não são publicados. Configuração, modos e simulações ficam no painel. Os callbacks antigos continuam internos para compatibilidade, sem aparecer como comandos adicionais.
 
 ## Atualização e permissões
 
 Esta reorganização usa o esquema já existente até a migration 009; não exige SQL adicional. Após atualizar os arquivos, reinicie e execute `+sincronizar` para remover os comandos antigos do Discord.
+
+O dono do servidor e os proprietários configurados em `SECURITY_OWNER_IDS` são ignorados pela moderação automática: suas mensagens e ações identificadas não geram detecções, incidentes, logs, punições ou lockdown. Ações sem autoria comprovada continuam seguindo o tratamento de auditoria indisponível. Comandos manuais continuam disponíveis e suas alterações de configuração são registradas.
 
 O painel de configuração é restrito aos proprietários do Security. Consultas e outras operações continuam validando seus níveis de confiança. A detecção usa os intents e permissões existentes. Conceda Gerenciar cargos e hierarquia acima dos alvos para contenção. A restauração exige Administrador. Registros precisam ser privados, com leitura, envio e embeds para o bot.
 

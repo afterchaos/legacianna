@@ -107,6 +107,7 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         cog = Automod(NS())
         cog.ready = True
         message = self.message()
+        message.guild.owner_id = 1
         for data in [{'embeds': [{'type': 'gifv', 'url': 'https://tenor.com/view/reaction-123'}]},
             {'attachments': [{'filename': 'reaction.gif', 'content_type': 'image/gif', 'url': 'https://cdn.discordapp.com/reaction.gif'}]}]:
             await cog.on_raw_message_edit(NS(guild_id=10, cached_message=message, data=data))

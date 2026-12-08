@@ -124,13 +124,12 @@ class RecoveryExecution:
             created = None
             async def make_channel(reason, raw=raw):
                 nonlocal created
-                created = await self.create_channel(guild, raw, role_map, channels, backup['excluded_members'], reason)
+                created = await self.create_channel(guild, raw, role_map, channels, [], reason)
                 return created
             result = await self.step(guild, job, f'channel:{raw["id"]}', 'create_channel',
                 {'name': raw['name'], 'template': raw, 'quarantined_members': backup['excluded_members']}, make_channel)
             channel_ids[str(raw['id'])] = result['id']
             channels[str(raw['id'])] = created or await guild.fetch_channel(result['id'])
-            await self.repo.quarantine_snapshots(guild.id, result['id'], backup['excluded_members'], BLOCKED)
         for categories in (True, False):
             await bounded_stage((raw for raw in source['channels'] if (raw['type'] == 4) == categories), create_channel)
         async def position_channels(reason):
@@ -143,7 +142,7 @@ class RecoveryExecution:
         old_roles[str(guild.id)] = guild.id
         old_channels = {old: channel_ids[template] for old, template in backup['channel_links'].items()}
         operations = {}
-        for key, name in (('log_channel_id', 'legacy-security'), ('verification_channel_id', 'verificacao')):
+        for key, name in (('log_channel_id', 'legacy-security'),):
             old = str(backup['settings'].get(key))
             if old in old_channels:
                 candidate = await guild.fetch_channel(old_channels[old])
@@ -151,41 +150,12 @@ class RecoveryExecution:
                     operations[key] = old_channels[old]
                     continue
             async def make_operational(reason, name=name, key=key):
-                overwrites = {guild.default_role: discord.PermissionOverwrite(view_channel=key == 'verification_channel_id', send_messages=False),
+                overwrites = {guild.default_role: discord.PermissionOverwrite(view_channel=False, send_messages=False),
                     guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, embed_links=True, read_message_history=True)}
                 return await guild.create_text_channel(name, overwrites=overwrites, reason=reason)
             result = await self.step(guild, job, f'operation:{key}', 'create_channel', {'name': name}, make_operational)
             operations[key] = result['id']
-        quarantine_role = next((r for r in await guild.fetch_roles() if r.id == backup['settings'].get('quarantine_role_id')), None)
-        if quarantine_role is None or quarantine_role.managed or quarantine_role.permissions.value:
-            async def make_quarantine(reason):
-                return await guild.create_role(name='Quarentena', permissions=discord.Permissions.none(), reason=reason)
-            result = await self.step(guild, job, 'operation:quarantine_role', 'create_role', {'name': 'Quarentena'}, make_quarantine)
-            quarantine_role = next(r for r in await guild.fetch_roles() if r.id == result['id'])
-        operations['quarantine_role_id'] = quarantine_role.id
-        verification = await guild.fetch_channel(operations['verification_channel_id']) if backup['excluded_members'] else None
-        async def restore_verification(user_id):
-            async def verification_access(reason, user_id=user_id):
-                try:
-                    member = await guild.fetch_member(user_id)
-                except discord.NotFound:
-                    return
-                if await self.cog.repo.quarantine(guild.id, user_id) is None:
-                    await self.cog.repo.create_quarantine(member, quarantine_role.id, job['incident_id'], True,
-                        'Isolamento preservado durante a reconstrução do servidor')
-                role_snapshot = None
-                if quarantine_role.id not in {r.id for r in member.roles}:
-                    role_snapshot = await self.cog.repo.snapshot(guild.id, f'quarantine:{user_id}', 'role',
-                        quarantine_role.id, user_id, {'value': False, '_exists': True}, {'value': True})
-                await member.add_roles(quarantine_role, reason=reason, atomic=True)
-                if role_snapshot:
-                    await self.cog.repo.mark(role_snapshot['id'], 'applied')
-                access = {**BLOCKED, 'view_channel': True, 'read_message_history': True, 'use_application_commands': True}
-                await self.repo.quarantine_snapshots(guild.id, verification.id, [user_id], access, verification=True)
-                await verification.set_permissions(member, **access, reason=reason)
-                await self.cog.repo.quarantine_status(guild.id, user_id, 'active')
-            await self.step(guild, job, f'verification_access:{user_id}', 'edit', {}, verification_access)
-        await bounded_stage(backup['excluded_members'], restore_verification)
+        operations.update(quarantine_role_id=None, verification_channel_id=None, verification_message_id=None)
         safe_roles = {str(r['id']) for r in source['roles'] if not int(r['permissions']) & SENSITIVE_MASK}
         async def restore_membership(item):
             user_id, assigned = item
@@ -218,13 +188,6 @@ class RecoveryExecution:
                 channel = await guild.fetch_channel(stage_id)
                 await channel.delete(reason=reason)
             await self.step(guild, job, f'delete_staging:{key}', 'delete_channel', {'id': stage_id}, delete_staging)
-        marker = f'Legacy Security • verificação após recuperação #{job["id"]}'
-        async def publish_verification(reason):
-            channel = await guild.fetch_channel(operations['verification_channel_id'])
-            return await channel.send(marker, view=self.cog.view, allowed_mentions=discord.AllowedMentions.none())
-        verification_message = await self.step(guild, job, 'verification_message', 'create_message',
-            {'name': marker, 'channel_id': operations['verification_channel_id']}, publish_verification)
-        operations['verification_message_id'] = verification_message['id']
         operations['lockdown_channels'] = [channel_ids[str(c['id'])] for c in source['channels'] if c['type'] in {0, 15}
                                           and channel_ids[str(c['id'])] not in {operations['log_channel_id'], operations['verification_channel_id']}]
         await self.repo.remap_settings(guild.id, old_roles, old_channels, operations)

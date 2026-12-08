@@ -1,9 +1,13 @@
 from __future__ import annotations
+"""Legacy journal support. Quarantine is no longer called by live protection or UI.
+
+Keep old snapshot operations readable so restrictions can be retired safely.
+"""
 import logging
 from datetime import datetime
 import discord
 from antiraid.repository import decoded
-from security.policy import SecurityError, SENSITIVE_MASK
+from security.policy import SecurityError, SENSITIVE_MASK, is_security_owner
 from protection.common.permissions import BLOCKED, restore_fields
 log = logging.getLogger("legacianna.antiraid")
 
@@ -127,6 +131,8 @@ class QuarantineService:
 
 
     async def quarantine(self, member, settings, state, *, review, reason, effective_permissions=None):
+        if is_security_owner(member.guild, member.id):
+            return
         guild = member.guild
         row = await self.repo.quarantine(guild.id, member.id)
         if row and (effective_permissions is None or row['status'] == 'active'):
@@ -136,7 +142,10 @@ class QuarantineService:
             return
         degraded = False
         try:
-            role = self.validate_setup(guild, settings)
+            self.validate_setup(guild, settings)
+            role = guild.get_role(settings['quarantine_role_id'])
+            if role is None or role.is_default() or role.managed or role.permissions.value or role >= guild.me.top_role:
+                raise SecurityError('Cargo legado indisponível para reprodução do registro antigo.')
         except SecurityError:
             if effective_permissions is None or not settings['quarantine_role_id']:
                 raise
@@ -214,6 +223,8 @@ class QuarantineService:
 
 
     async def rejoin(self, member, settings, row):
+        if is_security_owner(member.guild, member.id):
+            return
         guild = member.guild
         role = guild.get_role(row['role_id'])
         if role is None or role.permissions.value or role.managed or role.is_default():

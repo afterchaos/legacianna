@@ -39,7 +39,6 @@ class SnapshotRestore(RecoveryJournal, RecoveryExecution):
         if len(actors)>1000:
             raise SecurityError('Há mais de mil autores no histórico. Revise a contenção antes de reconstruir.')
         excluded = {row['actor_id'] for row in actors}
-        excluded.update(row['user_id'] for row in await self.cog.service.raid.repo.active_quarantines(guild.id))
         fresh = {r.id: r for r in roles}
         for actor in excluded:
             if actor == guild.owner_id:
@@ -290,8 +289,8 @@ class SnapshotRestore(RecoveryJournal, RecoveryExecution):
         general = await self.repo.db.fetchval('SELECT log_channel_id FROM security_settings WHERE guild_id=$1', guild.id)
         def channel_id(value):
             return channels[str(value)].id if str(value) in channels else value
-        operations = dict(log_channel_id=channel_id(general), verification_channel_id=channel_id(settings['verification_channel_id']),
-            quarantine_role_id=roles[str(settings['quarantine_role_id'])].id if str(settings['quarantine_role_id']) in roles else settings['quarantine_role_id'],
+        operations = dict(log_channel_id=channel_id(general), verification_channel_id=None,
+            quarantine_role_id=None,
             verification_message_id=None, lockdown_channels=[channel_id(n) for n in settings['lockdown_channels']])
         await self.repo.remap_settings(guild.id, {k:r.id for k,r in roles.items()}, {k:c.id for k,c in channels.items()}, operations)
         for name in ('AntiRaid','Automod'):

@@ -21,7 +21,7 @@ class EmergencyService:
                 channel = await guild.fetch_channel(channel_id)
                 if isinstance(channel, discord.CategoryChannel):
                     raise SecurityError('Configure os canais individuais, não categorias.')
-                if channel_id in {settings['verification_channel_id'], settings['log_channel_id']} | log_channels:
+                if channel_id in {settings['log_channel_id']} | log_channels:
                     continue
                 if settings['slowmode'] and hasattr(channel, 'slowmode_delay'):
                     await self.change(guild, settings, scope, 'slowmode', channel_id, 0,
@@ -53,9 +53,8 @@ class EmergencyService:
             raise SecurityError('Selecione os canais de lockdown em /seguranca painel antes de habilitar contenção automática.')
         for number in settings['lockdown_channels']:
             channel = guild.get_channel(number)
-            if not isinstance(channel, (discord.TextChannel, discord.ForumChannel)) or number in {
-                    settings['verification_channel_id'], settings['log_channel_id']}:
-                raise SecurityError('Use canais de texto ou fórum deste servidor no lockdown, distintos dos canais de verificação e registros.')
+            if not isinstance(channel, (discord.TextChannel, discord.ForumChannel)) or number == settings['log_channel_id']:
+                raise SecurityError('Use canais de texto ou fórum deste servidor no lockdown, distintos dos registros.')
 
 
     async def transition(self, guild, settings, state, level, evidence=None, *, manual=False, apply_lockdown=True):
@@ -85,10 +84,8 @@ class EmergencyService:
         report = await self.repo.db.fetchrow('SELECT started_at,report FROM antiraid_incidents WHERE id=$1', number) if number else None
         measures = await self.repo.db.fetch("SELECT resource,status,count(*) AS count FROM antiraid_snapshots WHERE guild_id=$1 "
             "AND (scope=$2 OR scope LIKE $2 || ':attacker:%') GROUP BY resource,status", guild.id, f'incident:{number}') if number else []
-        quarantined = await self.repo.db.fetchval('SELECT count(*) FROM antiraid_quarantine WHERE guild_id=$1 AND incident_id=$2', guild.id, number) if number else 0
         fields = [('Incidente / nível', f'#{number} • {LEVELS[level]}', True),
-                  ('Estado', 'Observação' if settings['observe'] else 'Encerrado' if not level else 'Em acompanhamento', True),
-                  ('Quarentenas', str(quarantined), True)]
+                  ('Estado', 'Observação' if settings['observe'] else 'Encerrado' if not level else 'Em acompanhamento', True)]
         if report:
             fields.append(('Início / duração', f'{discord.utils.format_dt(report["started_at"])} • {int((discord.utils.utcnow()-report["started_at"]).total_seconds())} s', False))
         if evidence:
@@ -110,9 +107,9 @@ class EmergencyService:
         fields.append(('Medidas / recuperação', '\n'.join(f'{r["resource"]}: {r["status"]} ({r["count"]})' for r in measures) or 'Nenhuma alteração de configuração.', False))
         if number:
             await self.repo.db.execute('UPDATE antiraid_incidents SET report=report || $2::jsonb WHERE id=$1', number,
-                json.dumps({'measures': [dict(r) for r in measures], 'quarantined': quarantined}))
+                json.dumps({'measures': [dict(r) for r in measures]}))
         await self.notify(guild, settings, 'AntiRaid • incidente encerrado' if not level else 'AntiRaid • nível atualizado',
-                          'As quarentenas pendentes permanecem para revisão.' if not level else
+                          'As medidas de emergência foram encerradas.' if not level else
                           'Contenção do servidor por evidências administrativas confirmadas.' if evidence and set(evidence.signals) & {'administrative_mass_attack','administrative_manual'} else
                           'Atividade coletiva detectada por regras locais.', fields=fields)
         return state

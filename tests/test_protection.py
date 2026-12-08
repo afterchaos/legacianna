@@ -119,10 +119,10 @@ class SharedActionsTests(unittest.IsolatedAsyncioTestCase):
         before.assert_not_awaited()
         target.timeout.assert_not_awaited()
 
-    async def test_owner_policy_is_explicit_and_keeps_antiraid_compromise_protection(self):
+    async def test_owner_policy_is_shared_by_all_protections(self):
         with patch('config.SECURITY_OWNER_IDS', [2]):
             self.assertTrue(exempt(NS(owner_id=1), 2, 99, source='automod'))
-            self.assertFalse(exempt(NS(owner_id=1), 2, 99, source='antiraid'))
+            self.assertTrue(exempt(NS(owner_id=1), 2, 99, source='antiraid'))
             self.assertTrue(exempt(NS(owner_id=1), 1, 99, source='antiraid'))
 
     async def test_runtime_cleaner_survives_automod_unload(self):
@@ -214,32 +214,11 @@ class ConfigurationTests(unittest.IsolatedAsyncioTestCase):
         anti.recovery.plan.assert_not_awaited()
         cog.configuration.update.assert_not_awaited()
 
-    async def test_verification_publication_reuses_message_and_preserves_mode(self):
-        cog = Seguranca(self.bot)
-        anti = self.cogs['AntiRaid']
-        settings = {**copy.deepcopy(ANTI_DEFAULTS), 'verification_channel_id': 20}
-        anti.repo.settings = AsyncMock(side_effect=lambda number: settings.copy())
-        async def update(number, values):
-            settings.update(values)
-        anti.repo.update = AsyncMock(side_effect=update)
-        anti.service.validate_setup = Mock()
-        anti.view = None
-        cog.anti_access = AsyncMock(return_value=anti)
-        self.bot.user = NS(id=99)
-        message = NS(id=300, author=NS(id=99), edit=AsyncMock())
-        channel = NS(send=AsyncMock(return_value=message), fetch_message=AsyncMock(return_value=message))
-        self.guild.get_channel = lambda number: channel
-        interaction = NS(guild=self.guild, user=self.actor)
-        panel = SecurityPanel(cog, self.actor.id)
-        with patch('cogs.ui.security.panels.acknowledge', new=AsyncMock(return_value=True)), patch('cogs.ui.security.panels.respond', new=AsyncMock()):
-            await panel.publish_verification.callback(interaction)
-            await panel.publish_verification.callback(interaction)
-        channel.send.assert_awaited_once()
-        channel.fetch_message.assert_awaited_once_with(300)
-        message.edit.assert_awaited_once()
-        self.assertFalse(settings['enabled'])
-        self.assertEqual(settings['verification_message_id'], 300)
-        panel.stop()
+    async def test_verification_publication_is_removed_from_console(self):
+        from cogs.ui.security.console import ACTIONS
+        actions = {key for values in ACTIONS.values() for key, _ in values}
+        self.assertTrue({'setup', 'verification', 'quarantine'}.isdisjoint(actions))
+        self.assertFalse(hasattr(SecurityPanel, 'publish_verification'))
 
     async def test_observation_mode_is_saved_for_administrative_protection(self):
         await self.configuration.set_mode(self.guild, self.actor, 'observar', 'cargos')

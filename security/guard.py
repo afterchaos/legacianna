@@ -185,6 +185,11 @@ class RoleGuard:
                 audit_entry=entry, audit_checked=True)
             return
         # A numerical shift is not evidence that someone edited this role directly.
+        cached = self.position_cache.get(guild.id)
+        moves = [item for item in cached[1] if getattr(item.before, 'position', None) is not None and
+                 getattr(item.after, 'position', None) is not None and item.before.position != item.after.position] if cached else []
+        if moves and all(is_security_owner(guild, getattr(getattr(item, 'user', None), 'id', None)) for item in moves):
+            return
         async with self.repo.transaction(guild.id) as c:
             settings = await self.repo.settings(c, guild.id)
             if not settings['enabled']:
@@ -314,7 +319,9 @@ class RoleGuard:
                        not before.get('permissions', 0) & discord.Permissions(administrator=True).value)
         entry = audit_entry if audit_checked else await match_structure_audit(guild, action, target_id, before, after, observed,
             **({'delays': (0, 0.25, 0.55, 1.6, 3.2)} if admin_added and settings.get('block_admin_activation', False) else {}))
-        actor_id = entry.user.id if entry and entry.user else None
+        actor_id = (getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)) if entry else None
+        if is_security_owner(guild, actor_id):
+            return
         event_key = ('structural', guild.id, action, target_id, entry.id, after.get('target_id')) if entry else None
         if event_key and event_key in self.seen:
             return

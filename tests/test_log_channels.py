@@ -328,21 +328,21 @@ class LogConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(f.transactions, ['commit'])
         self.assertEqual(f.bot.protection_log_routes[10][1], {'cargos': 80, 'mensagens': 90})
 
-    async def test_public_channels_and_verification_channel_are_rejected_before_write(self):
+    async def test_public_channels_are_rejected_and_old_verification_can_be_reused(self):
         f = self.f
         with patch('protection.configuration.private_log_channel', return_value=False):
             with self.assertRaises(SecurityError):
                 await f.configuration.update(f.guild, f.actor, {}, log_patch={'mensagens': 90})
         f.current['antiraid']['verification_channel_id'] = 90
-        with patch('protection.configuration.private_log_channel', return_value=True):
-            with self.assertRaises(SecurityError):
-                await f.configuration.update(f.guild, f.actor, {}, log_patch={'mensagens': 90})
         f.connection.execute.assert_not_awaited()
+        with patch('protection.configuration.private_log_channel', return_value=True):
+            await f.configuration.update(f.guild, f.actor, {}, log_patch={'mensagens': 90})
+        f.connection.execute.assert_awaited()
 
     async def test_log_panel_exposes_every_category_and_existing_destinations(self):
         view = LogChannelsPanel(NS(), 10, 1, {'mensagens': 90})
         category_picker = next(item for item in view.children if isinstance(item, discord.ui.Select))
-        self.assertEqual({option.value for option in category_picker.options}, set(CATEGORIES))
+        self.assertEqual({option.value for option in category_picker.options}, set(CATEGORIES) - {'quarentena'})
         self.assertEqual(view.channel_picker.default_values[0].id, 90)
         self.assertIn('<#90>', view.summary())
         view.to_components()

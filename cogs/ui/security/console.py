@@ -14,13 +14,13 @@ SECTIONS = {
     'configuration': ('Configurações', 'Canais, registros, filtros e limites. Os ajustes avançados ficam apenas nesta área.'),
     'recovery': ('Recuperação', 'Backup restaura uma cópia real. Reset por template substitui a estrutura e apaga mensagens.'),
     'emergency': ('Emergência', 'Conter um ataque ou revisar as medidas pendentes. Uma única configuração de emergência.'),
-    'members': ('Membros e cargos', 'Cargos protegidos, autorizações e quarentena de membros.'),
+    'members': ('Membros e cargos', 'Cargos protegidos e autorizações administrativas.'),
     'history': ('Histórico', 'Consultar ocorrências e o estado atual sem alterar o servidor.'),
 }
 ACTIONS = {
     'home': [('status', 'Ver estado da segurança')],
     'protection': [('modes', 'Alterar modo das proteções'), ('administration', 'Ajustar proteção administrativa')],
-    'configuration': [('general_logs', 'Canal geral de registros'), ('setup', 'Quarentena e verificação (opcional)'), ('logs', 'Destinos dos registros por categoria'), ('filters', 'Filtros de mensagens'),
+    'configuration': [('general_logs', 'Canal geral de registros'), ('logs', 'Destinos dos registros por categoria'), ('filters', 'Filtros de mensagens'),
         ('limits', 'Limites de mensagens e entradas'), ('options', 'Opções de mensagens e entradas'), ('technical', 'Ajustes técnicos avançados'),
         ('simulate', 'Simular proteção sem punir')],
     'recovery': [('backups', 'Listar backups'), ('create_backup', 'Criar backup agora'), ('restore', 'Restaurar backup'),
@@ -28,8 +28,7 @@ ACTIONS = {
         ('automatic_reset', 'Reset automático por template (avançado)')],
     'emergency': [('contain', 'Aplicar contenção emergencial'), ('release', 'Revisar e liberar emergência'),
         ('emergency_channels', 'Canais da emergência'), ('emergency_options', 'Regras da emergência')],
-    'members': [('roles', 'Cargos protegidos'), ('permissions', 'Autorizações administrativas e manutenção'),
-        ('quarantine', 'Restringir ou liberar membro'), ('verification', 'Publicar verificação')],
+    'members': [('roles', 'Cargos protegidos'), ('permissions', 'Autorizações administrativas e manutenção')],
     'history': [('history_all', 'Histórico geral'), ('history_admin', 'Ataques administrativos'),
         ('history_raid', 'Entradas e ataques coordenados'), ('status', 'Estado detalhado')],
 }
@@ -123,7 +122,7 @@ class GeneralLogPanel(OwnedView):
             raise SecurityError('Escolha um canal privado em que o bot possa ler, enviar mensagens e inserir links.')
         await self.cog.configuration.update(interaction.guild,interaction.user,
             {area:{'log_channel_id':channel.id} for area in ('mensagens','antiraid','cargos')})
-        await respond(interaction,'Canal geral de registros salvo. Isso não exige configurar verificação nem quarentena.')
+        await respond(interaction,'Canal geral de registros salvo.')
 
 
 class ModePanel(OwnedView):
@@ -148,33 +147,6 @@ class ModePanel(OwnedView):
         if not await acknowledge(interaction):
             return
         await self.cog.mode.callback(self.cog,interaction,self.mode,self.area)
-
-
-class MemberPanel(OwnedView):
-    def __init__(self,cog,user_id):
-        super().__init__(cog,user_id)
-        self.member=None
-        picker=discord.ui.UserSelect(placeholder='Escolha o membro',row=0)
-        async def selected(interaction):
-            self.member=picker.values[0]
-            await interaction.response.defer()
-        picker.callback=selected
-        self.add_item(picker)
-
-    async def apply(self,interaction,action):
-        if not self.member:
-            raise SecurityError('Escolha o membro primeiro.')
-        if not await acknowledge(interaction):
-            return
-        await self.cog.quarantine.callback(self.cog,interaction,self.member,action)
-
-    @discord.ui.button(label='Restringir',style=discord.ButtonStyle.danger,row=1)
-    async def restrict(self,interaction,button):
-        await self.apply(interaction,'restringir')
-
-    @discord.ui.button(label='Liberar após revisão',row=1)
-    async def release(self,interaction,button):
-        await self.apply(interaction,'liberar')
 
 
 class RecoveryJobs(OwnedView):
@@ -260,12 +232,10 @@ class SecurityConsole(DetailedActions):
         elif action=='administration':
             cog=self.administration()
             await cog.config.callback(cog,interaction)
-        elif action=='setup':
-            await self.cog.open_setup(interaction)
         elif action=='general_logs':
-            await self.show(interaction,'Escolha o canal privado usado quando não há destino específico por categoria. Quarentena e verificação são opcionais neste fluxo.',GeneralLogPanel(self.cog,self.user_id))
-        elif action in {'logs','filters','roles','verification','emergency_channels'}:
-            handler={'logs':self.logs,'filters':self.filters,'roles':self.roles,'verification':self.publish_verification,'emergency_channels':self.emergency_channels}[action]
+            await self.show(interaction,'Escolha o canal privado usado quando não há destino específico por categoria.',GeneralLogPanel(self.cog,self.user_id))
+        elif action in {'logs','filters','roles','emergency_channels'}:
+            handler={'logs':self.logs,'filters':self.filters,'roles':self.roles,'emergency_channels':self.emergency_channels}[action]
             await handler.callback(interaction)
         elif action=='limits':
             settings=await self.cog.configuration.read(interaction.guild.id)
@@ -300,8 +270,6 @@ class SecurityConsole(DetailedActions):
         elif action=='permissions':
             from cogs.ui.security.administration import AuthorizationPanel
             await self.show(interaction,'Autorizações específicas e manutenção temporária.',AuthorizationPanel(self.administration(),self.user_id))
-        elif action=='quarantine':
-            await self.show(interaction,'Escolha o membro e a medida.',MemberPanel(self.cog,self.user_id))
         elif action in {'contain','release'}:
             if action=='contain':
                 await self.cog.emergency.callback(self.cog,interaction,'conter')

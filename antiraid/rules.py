@@ -15,7 +15,7 @@ DEFAULTS = dict(enabled=False, observe=True, log_channel_id=None, quarantine_rol
     critical_count=20, critical_window=15, young_days=7, young_count=5,
     coordinated_users=4, coordinated_window=15, critical_users=10,
     stability_seconds=300, minimum_stay=120, verification_days=7,
-    quarantine_new=True, verify_alert=False, pause_invites=True,
+    quarantine_new=False, verify_alert=False, pause_invites=True,
     restrict_messages=True, block_links=True, strict_spam=True,
     restrict_mentions=True, slowmode=True, slowmode_seconds=15,
     broadcast_count=3, broadcast_window=10, mention_count=6,
