@@ -17,6 +17,7 @@ from media_moderation.rules import Result, permitted, unverified, VISUAL_CATEGOR
 from media_moderation.worker_client import extract
 from security.audit import embed
 from security.policy import is_security_owner
+from protection.common.log_channels import private_log_channel
 
 
 def child_suspected(text):
@@ -166,12 +167,19 @@ class MediaService(AutomodService):
                 return
         await super().finish_action((message, settings, finding, number, count, deletion))
 
+    async def _log_channel(self, message, settings, category):
+        channel_id = settings.get('log_channel_id')
+        channel = message.guild.get_channel(channel_id) if channel_id else None
+        return channel if private_log_channel(message.guild, channel) else None
+
     async def send_log(self, message, settings, finding, number, action, deleted, *, containment=None):
         _, result, kind, digest = self.log_details
+        name = discord.utils.escape_markdown(discord.utils.escape_mentions(str(message.author)))[:120]
         card = embed('Mídias • revisão prioritária' if result.severity == 'critical' else 'Mídias • ocorrência',
             result.reason, critical=result.severity == 'critical', fields=[
-                ('Ocorrência', str(number), True), ('Usuário', str(message.author.id), True),
-                ('Canal', str(message.channel.id), True), ('Tipo / categoria', f'{kind} / {result.category}', True),
+                ('Ocorrência', str(number), True), ('Enviado por', f'<@{message.author.id}> • {name}\nID: `{message.author.id}`', False),
+                ('Canal', f'<#{message.channel.id}>\nID: `{message.channel.id}`', True),
+                ('Mensagem', str(message.id), True), ('Tipo / categoria', f'{kind} / {result.category}', True),
                 ('Gravidade', SEVERITIES[result.severity], True), ('Pontuação', str(result.score) if result.score is not None else 'Indisponível', True),
                 ('Medida', ACTIONS[action], True), ('Exclusão concluída', 'Sim' if deleted else 'Não', True),
                 ('Revisão necessária', 'Sim' if result.review else 'Permitida pelo histórico', True),

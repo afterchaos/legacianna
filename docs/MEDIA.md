@@ -23,6 +23,8 @@ Os comandos são restritos ao dono do servidor e aos proprietários configurados
 
 O bot precisa de Message Content Intent e Server Members Intent (já solicitados em `main.py`), acesso aos canais monitorados, Ler histórico de mensagens para edições, Gerenciar mensagens, Moderar membros e acesso de leitura/envio/embeds no canal privado de registros. A posição do bot deve permitir moderar o membro. A opção nativa de permissões também exige Gerenciar permissões/Gerenciar cargos.
 
+Os registros de mídia, incluindo alertas de fila, usam exclusivamente `log_channel_id` de `/media config`, independentemente do canal de palavras proibidas da central de segurança. O log identifica o remetente por menção, nome de usuário e ID, além do canal e ID da mensagem, sem reproduzir a mídia. As menções não geram notificações. Se o destino estiver inválido ou deixar de ser privado, não há redirecionamento para outro canal.
+
 ## Comandos
 
 | Comando | Uso |

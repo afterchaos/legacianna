@@ -324,6 +324,48 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(cog.queue.get_nowait(), self.message)
 
 
+class MediaLogTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.media_channel = NS(send=AsyncMock())
+        self.words_channel = NS(send=AsyncMock())
+        self.guild = NS(id=10, get_channel=Mock(side_effect=lambda channel_id:
+            self.media_channel if channel_id == 100 else self.words_channel))
+        author = Mock(id=2)
+        author.__str__ = Mock(return_value='usuario_teste @everyone')
+        self.message = NS(id=9, guild=self.guild, author=author, channel=NS(id=3),
+            content='conteúdo que não deve aparecer no log')
+        self.service = MediaService(NS(), NS())
+        self.service.log_details = (174, Result('sexual', 'severe', .92, 'Possível conteúdo sexual explícito', True), 'image', 'a' * 64)
+
+    async def test_media_log_identifies_sender_and_uses_its_own_channel(self):
+        with patch('media_moderation.service.private_log_channel', return_value=True), patch(
+                'automod.service.destinations', AsyncMock(return_value=[(200, True)])) as routes:
+            await self.service.send_log(self.message, {'log_channel_id': 100}, None, 174, 'observed', False)
+        self.media_channel.send.assert_awaited_once()
+        self.words_channel.send.assert_not_awaited()
+        routes.assert_not_awaited()
+        kwargs = self.media_channel.send.await_args.kwargs
+        fields = {field.name: field.value for field in kwargs['embed'].fields}
+        self.assertIn('<@2>', fields['Enviado por'])
+        self.assertIn('usuario\\_teste', fields['Enviado por'])
+        self.assertIn('ID: `2`', fields['Enviado por'])
+        self.assertNotIn('@everyone', fields['Enviado por'])
+        self.assertIn('<#3>', fields['Canal'])
+        self.assertEqual(fields['Mensagem'], '9')
+        self.assertNotIn(self.message.content, str(kwargs['embed'].to_dict()))
+        self.assertEqual(kwargs['allowed_mentions'].to_dict(), discord.AllowedMentions.none().to_dict())
+
+    async def test_invalid_media_channel_does_not_fall_back_to_word_logs(self):
+        with patch('media_moderation.service.private_log_channel', return_value=False):
+            await self.service.send_log(self.message, {'log_channel_id': 100}, None, 174, 'observed', False)
+        self.media_channel.send.assert_not_awaited()
+        self.words_channel.send.assert_not_awaited()
+
+    async def test_missing_media_channel_does_not_use_other_routes(self):
+        self.assertIsNone(await self.service._log_channel(self.message, {'log_channel_id': None}, 'sistema'))
+        self.guild.get_channel.assert_not_called()
+
+
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
     async def test_visual_payload_and_fragmented_success_response(self):
         provider = OpenAIModeration(NS(reserve=AsyncMock(return_value=True)))
