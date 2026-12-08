@@ -46,6 +46,7 @@ a retirada dos cargos de poder, sem esperar pelo limite em massa.
 - [Como usar a proteção](docs/PROTECAO.md)
 - [Manutenção, banco e testes](docs/MANUTENCAO.md)
 - [Moderação de mensagens — Módulo 02](docs/AUTOMOD.md)
+- [Moderação de mídias — Módulo 03](docs/MEDIA.md)
 
 ## Pastas
 

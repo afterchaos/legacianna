@@ -1,0 +1,2 @@
+# Install only on the isolated worker, never on Discloud.
+opencv-python-headless>=4.10,<5

@@ -30,7 +30,10 @@ ACTIONS = {'pending': 'Pendente de revisão', 'observed': 'Somente registro', 'w
 CATEGORIES = {'credentials': 'Credenciais', 'privacy': 'Dados pessoais', 'custom': 'Palavra configurada',
     'child_safety': 'Proteção de menores', 'gore': 'Gore', 'accounts': 'Comércio de contas', 'fraud': 'Golpes',
     'harassment': 'Assédio e ofensas', 'discrimination': 'Discriminação', 'sexual': 'Conteúdo sexual',
-    'threat': 'Ameaças reais', 'roblox_trade': 'Comércio Roblox', 'links': 'Links', 'spam': 'Spam'}
+    'threat': 'Ameaças reais', 'roblox_trade': 'Comércio Roblox', 'links': 'Links', 'spam': 'Spam',
+    'media_permission': 'Mídia sem autorização', 'media_file': 'Arquivo proibido', 'unverified': 'Mídia não verificável',
+    'partial': 'Cobertura visual parcial',
+    'self_harm': 'Automutilação', 'animal_abuse': 'Maus-tratos contra animais'}
 SEVERITIES = {'light': 'Leve', 'severe': 'Grave', 'critical': 'Crítica'}
 
 
