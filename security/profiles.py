@@ -109,6 +109,7 @@ class ProfileRepository:
                 return await connection.fetchval('INSERT INTO profile_incidents(guild_id,user_id,field,fingerprint,classification,observed) '
                     'SELECT $1,$2,$3,$4,$5::jsonb,$6 WHERE NOT EXISTS(SELECT 1 FROM profile_incidents '
                     'WHERE guild_id=$1 AND user_id=$2 AND field=$3 AND fingerprint=$4 AND observed=$6 '
+                    "AND NOT (field='nick' AND action='renamed') "
                     "AND created_at>now()-interval '1 hour') RETURNING id", member.guild.id, member.id, field,
                     fingerprint, json.dumps(asdict(result)), observed)
 
@@ -129,6 +130,11 @@ class ProfileService:
         self.lock = asyncio.Lock()
         self.checked = OrderedDict()
         self.banners = OrderedDict()
+
+    async def text_settings(self, guild_id):
+        automod = self.bot.get_cog('Automod')
+        repository = automod.repo if automod is not None and automod.ready else self.text_repo
+        return await repository.settings(guild_id)
 
     async def images(self, member, manual):
         assets = {field: getattr(member, field, None) for field in ('avatar', 'guild_avatar', 'guild_banner')}
@@ -173,7 +179,7 @@ class ProfileService:
                 return 'Moderação de perfis desativada. Configure /profile config.'
             if excluded(member, settings):
                 return 'Usuário dispensado pela configuração de exceções.'
-            text_settings = await self.text_repo.settings(member.guild.id)
+            text_settings = await self.text_settings(member.guild.id)
             if content_finding(settings['replacement'], text_settings) or child_suspected(settings['replacement']):
                 return 'Apelido de substituição bloqueado pelos filtros; ajuste /profile config.'
             suspects = impersonates(member, settings['staff_roles'])
@@ -259,6 +265,7 @@ class ProfileService:
                                 await target.edit(nick=f'{current["replacement"]} {str(target.id)[-6:]}'[:32],
                                     reason=f'Legacy Security • perfil #{number}')
                                 action = 'renamed'
+                                self.checked.pop(cache_key, None)
                             except discord.HTTPException:
                                 action = 'rename_failed'
                         else:

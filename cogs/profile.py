@@ -16,7 +16,7 @@ from automod.rules import content_finding
 from media_moderation.service import child_suspected
 
 log = logging.getLogger('legacianna.profile')
-RUNTIME_VERSION = 'profile-auto-v4'
+RUNTIME_VERSION = 'profile-auto-v5'
 NAME_CHECK_INTERVAL = 60
 NAME_CHECK_PAGE_SIZE = 1000
 SECTIONS = {'config': [key for key in DEFAULTS if key not in ('users', 'roles')], 'exceptions': ['users', 'roles']}
@@ -133,7 +133,7 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
                 settings = await self.repo.settings(guild.id)
                 if not settings['enabled']:
                     continue
-                filters = await self.service.text_repo.settings(guild.id)
+                filters = await self.service.text_settings(guild.id)
                 async def members():
                     if refresh:
                         after = discord.Object(id=last_id) if last_id else None
@@ -252,7 +252,8 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
         await acknowledge(interaction)
         settings = await self.repo.settings(interaction.guild.id)
         summary = json.dumps({key: settings[key] for key in SECTIONS[section]}, ensure_ascii=False, indent=2)
-        await interaction.followup.send(f'Legacy Security • perfis\n```json\n{summary[:3200]}\n```',
+        filters = await self.service.text_settings(interaction.guild.id)
+        await interaction.followup.send(f'Legacy Security • perfis\nPalavras proibidas: {len(filters["words"])} expressões do filtro de mensagens.\n```json\n{summary[:3200]}\n```',
             ephemeral=True, view=ProfilePanel(self, interaction.user.id, section), allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name='config', description='Configurar moderação de perfis e modo de observação')

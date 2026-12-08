@@ -96,6 +96,26 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         self.member.edit.assert_awaited_once_with(nick='Membro 2', reason='Legacy Security • perfil #7')
         self.member.send.assert_awaited_once()
 
+    async def test_server_display_name_uses_live_words_from_message_filter(self):
+        configured = {**copy.deepcopy(TEXT_DEFAULTS), 'words': []}
+        automod = NS(ready=True, repo=NS(settings=AsyncMock(side_effect=lambda *_: copy.deepcopy(configured))))
+        self.bot.get_cog.side_effect = lambda name: automod if name == 'Automod' else None
+        self.member.nick = 'expressao bloqueada teste'
+        await self.service.scan(self.member)
+        self.member.edit.assert_not_awaited()
+        configured['words'] = ['expressao bloqueada teste']
+        await self.service.scan(self.member)
+        self.service.text_repo.settings.assert_not_awaited()
+        self.assertEqual(self.repo.claim.await_args.args[3].category, 'custom')
+        self.member.edit.assert_awaited_once()
+
+    async def test_same_bad_nickname_can_be_corrected_again_after_success(self):
+        self.member.nick = 'vendo conta hackeada'
+        await self.service.scan(self.member)
+        self.assertNotIn((self.guild.id, self.member.id), self.service.checked)
+        await self.service.scan(self.member)
+        self.assertEqual(self.member.edit.await_count, 2)
+
     async def test_automatic_update_fetches_and_moderates_current_profile(self):
         self.member.nick = 'vendo conta hackeada'
         cog = Profile(self.bot)
@@ -142,6 +162,26 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
             self.guild.fetch_members.assert_called_once_with(limit=1000, after=None)
             self.member.edit.assert_awaited_once()
             self.service.send_log.assert_awaited_once()
+        finally:
+            await cog.cog_unload()
+
+    async def test_periodic_server_nickname_uses_shared_custom_words_without_platform(self):
+        self.bot.guilds = [self.guild]
+        self.member.nick = 'expressao bloqueada teste'
+        automod = NS(ready=True, repo=NS(settings=AsyncMock(return_value={**TEXT_DEFAULTS, 'words': [self.member.nick]})))
+        self.bot.get_cog.side_effect = lambda name: automod if name == 'Automod' else None
+        async def fetch_members(**kwargs):
+            yield self.member
+        self.guild.fetch_members = Mock(side_effect=fetch_members)
+        cog = Profile(self.bot)
+        cog.ready = True
+        cog.repo, cog.service = self.repo, self.service
+        cog.task = asyncio.create_task(cog.worker())
+        try:
+            await cog.check_existing_names(refresh=True)
+            await cog.queue.join()
+            self.service.text_repo.settings.assert_not_awaited()
+            self.member.edit.assert_awaited_once()
         finally:
             await cog.cog_unload()
 
@@ -357,7 +397,7 @@ class ProfileCogTests(unittest.IsolatedAsyncioTestCase):
         self.member.roles = []
         self.member.guild.get_member = Mock(return_value=self.member)
         self.member.guild.fetch_member = AsyncMock(return_value=self.member)
-        self.cog = Profile(NS(guilds=[self.member.guild]))
+        self.cog = Profile(NS(guilds=[self.member.guild], get_cog=Mock(return_value=None)))
         self.cog.repo.settings = AsyncMock(return_value={**DEFAULTS, 'enabled': True})
         self.cog.ready = True
 
