@@ -191,6 +191,7 @@ def content_finding(text: str, settings: dict) -> Finding | None:
         ('child_safety', 'critical', r'\b(?:crianca|menor de idade)\b.{0,45}\b(?:nudes|sexo|porn\w*)', 'Possível exploração de menores'),
         ('gore', 'severe', r'\b(?:vou\s+(?:enviar|mandar|postar|compartilhar|divulgar)|manda|envia|quero|vendo|link de|video de)\b.{0,25}\bgore\b', 'Solicitação ou divulgação de gore'),
         ('fraud', 'severe', r'\b(?:nitro|robux)\b.{0,35}\b(?:gratis|gratuito|dobro)\b.{0,50}\b(?:login|senha|acesse|clique|link)\b', 'Possível golpe de benefícios'),
+        ('accounts', 'severe', r'\b(?:vendo|compro|comprar|vender|troco)\s+(?:(?:uma|umas|minha|minhas|a|as)\s+)?contas?\s+(?:roubad[ao]s?|hackead[ao]s?)\b', 'Comércio de contas roubadas ou hackeadas'),
         ('accounts', 'severe', r'\b(?:vendo|compro|comprar|vender|troco)\b.{0,25}\bconta\b.{0,20}\broblox\b.{0,30}\b(?:sem autorizacao|nao autorizada|roubada|hackeada)\b', 'Comércio não autorizado de contas Roblox'),
         ('threat', 'severe', r'\b(?:vou te matar|vou matar voce)\b.{0,50}\b(?:na vida real|fora do jogo|fora do rp)\b', 'Ameaça explícita fora do jogo'),
         ('sexual', 'severe', r'\b(?:manda|envia|vendo|compro|troco)\b.{0,20}\b(?:nudes|pornografia|video porno)\b', 'Solicitação ou divulgação sexual explícita'),

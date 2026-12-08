@@ -41,7 +41,7 @@ class MediaService(AutomodService):
     def cache_version(self, settings, text_settings=None):
         policy = {key: settings[key] for key in ('threshold', 'blocked_categories', 'frames', 'max_pixels', 'max_seconds')}
         policy['worker'] = config.MEDIA_WORKER_URL
-        policy['pipeline'] = 3
+        policy['pipeline'] = 4
         policy['local_ocr'] = (config.MEDIA_LOCAL_OCR_ENABLED, config.MEDIA_OCR_LANG)
         policy['text_filters'] = {key: (text_settings or {}).get(key) for key in ('words', 'domains', 'invites')}
         return self.provider.version + ':' + hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:16]

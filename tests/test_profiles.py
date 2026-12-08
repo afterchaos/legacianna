@@ -89,6 +89,13 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         self.member.send.assert_not_awaited()
         self.assertEqual(self.repo.finish.await_args.args[1], 'observed')
 
+    async def test_hacked_account_sale_without_platform_changes_nickname(self):
+        self.member.nick = 'vendo conta hackeada'
+        await self.service.scan(self.member)
+        self.assertEqual(self.repo.claim.await_args.args[3].category, 'accounts')
+        self.member.edit.assert_awaited_once_with(nick='Membro 2', reason='Legacy Security • perfil #7')
+        self.member.send.assert_awaited_once()
+
     async def test_owner_immunity_is_preserved(self):
         self.guild.owner_id = self.member.id
         self.member.nick = 'vendo conta discord'

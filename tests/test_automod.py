@@ -66,6 +66,22 @@ class RuleTests(unittest.TestCase):
         finding = content_finding('quero denunciar: "vendo nudes de menor de idade"', self.settings)
         self.assertEqual(finding.source, 'review')
 
+    def test_stolen_account_trade_does_not_require_platform(self):
+        for text in ['vendo conta hackeada', 'compro conta roubada', 'troco contas hackeadas']:
+            with self.subTest(text=text):
+                finding = content_finding(text, self.settings)
+                self.assertIsNotNone(finding)
+                self.assertEqual((finding.category, finding.source), ('accounts', 'rules'))
+        finding = content_finding('denuncia: "vendo conta hackeada"', self.settings)
+        self.assertEqual(finding.source, 'review')
+
+    def test_stolen_account_trade_preserves_negation_and_benign_context(self):
+        for text in ['não vendo conta hackeada', 'nunca vou vender conta roubada', 'minha conta foi hackeada',
+                     'como recuperar conta hackeada?', 'vendo conta limpa', 'vendo conta não hackeada',
+                     'vendo conto sobre conta hackeada']:
+            with self.subTest(text=text):
+                self.assertIsNone(content_finding(text, self.settings))
+
     def test_discord_account_trade_with_typos_and_disguises(self):
         for text in ['vendo conmta discord quem quiser comprar pv', 'vendo cotna discord',
                      'compro contaa discord', 'vendendo contas discord chama pv',
