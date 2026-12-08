@@ -3,6 +3,12 @@ import asyncio
 from media_moderation.files import Unverifiable
 
 
+class CommandFailed(Unverifiable):
+    def __init__(self, returncode):
+        self.returncode = returncode
+        super().__init__(f'Processamento encerrado com código {returncode}')
+
+
 async def command(*args, input_data=None, limit=2 * 1024 * 1024, timeout=8, environment=None):
     process = await asyncio.create_subprocess_exec(*args,
         stdin=asyncio.subprocess.PIPE if input_data else asyncio.subprocess.DEVNULL,
@@ -26,8 +32,9 @@ async def command(*args, input_data=None, limit=2 * 1024 * 1024, timeout=8, envi
     try:
         async with asyncio.timeout(timeout):
             output, _ = await asyncio.gather(*tasks)
-            if await process.wait():
-                raise Unverifiable('Falha no processamento da mídia')
+            returncode = await process.wait()
+            if returncode:
+                raise CommandFailed(returncode)
             return output
     finally:
         for task in tasks:

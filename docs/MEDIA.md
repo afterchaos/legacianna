@@ -100,6 +100,8 @@ Com `MEDIA_WORKER_URL` configurado, o worker externo continua tendo prioridade. 
 
 Depois da implantação, `/media test` com uma imagem benigna contendo `vendo conta discord dm!!` deve retornar `accounts`; o teste não exclui nem pune. Para aplicação nas mensagens, habilite o módulo e desative observação conforme as instruções acima.
 
+Se o OCR falhar, o resultado distingue executável ausente, idioma indisponível, falta de permissão, timeout e código de saída do Tesseract, sem exibir a imagem ou a saída de erro do processo. A espera de 60 segundos preserva o motivo original. No console da hospedagem, `tesseract --version` verifica a instalação e `tesseract --list-langs` informa os idiomas disponíveis. Se o comando não existir, reimplante o aplicativo com `APT=tesseract` no arquivo enviado; não basta alterar o arquivo local ou reiniciar o processo antigo.
+
 ## Worker externo opcional
 
 O código está em `scripts/media_worker.py`. Em máquina/container separado, instale as dependências normais do projeto, `scripts/media_worker_requirements.txt`, **ffmpeg/ffprobe** e **Tesseract** com idiomas `por` e `eng`. Execute a partir da raiz do projeto:
@@ -140,4 +142,4 @@ Criados: `media_moderation/` (regras, downloads/quadros, provedor, worker client
 
 Execute `python -m unittest discover -s tests -p 'test_media*.py'`. Os testes usam imagens benignas e respostas simuladas para permissões, formato real, GIFs, amostragem de vídeos, OCR/QR, cache, falhas da API, limites, SSRF, observação, edições, imunidade existente e ausência de punição duplicada. O OCR local tem testes de idiomas, fallback, serialização, texto benigno, comércio de contas, falhas e limites; os testes do executor usam subprocessos reais do Python para verificar entrada/saída, timeout e cancelamento. Não validam a acurácia real da IA, o Tesseract instalado na Discloud, os binários OCR/ffmpeg/OpenCV de um host externo nem uma conexão real ao Supabase/Discord. Faça a homologação em observação antes de habilitar medidas.
 
-Validação inicial: suíte completa com 715 testes aprovados. Após a integração do OCR local, os 69 testes focados de mídia/OCR passaram. `git diff --check` não apontou erros. A migration, a instalação APT e os serviços externos não foram executados no ambiente real.
+Validação inicial: suíte completa com 715 testes aprovados. Após a integração do OCR local e dos diagnósticos de falha, os 73 testes focados de mídia/OCR passaram. `git diff --check` não apontou erros. A migration, a instalação APT e os serviços externos não foram executados no ambiente real.

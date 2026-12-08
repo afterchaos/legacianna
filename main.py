@@ -6,7 +6,7 @@ import config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-8s %(name)s %(message)s")
 
-EXTENSOES = ("cogs.protection_runtime", "cogs.security", "cogs.automod", "cogs.media", "cogs.antiraid", "cogs.security_administration", "cogs.seguranca", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo")
+EXTENSOES = ("cogs.protection_runtime", "cogs.security", "cogs.automod", "cogs.media", "cogs.profile", "cogs.antiraid", "cogs.security_administration", "cogs.seguranca", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo")
 
 
 class Legacianna(commands.Bot):

@@ -47,6 +47,7 @@ a retirada dos cargos de poder, sem esperar pelo limite em massa.
 - [Manutenção, banco e testes](docs/MANUTENCAO.md)
 - [Moderação de mensagens — Módulo 02](docs/AUTOMOD.md)
 - [Moderação de mídias — Módulo 03](docs/MEDIA.md)
+- [Moderação de usuários e perfis — Módulo 04](docs/PROFILES.md)
 
 ## Pastas
 

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from media_moderation.files import Unverifiable
 from media_moderation.ocr import LocalOCR
-from media_moderation.process import command
+from media_moderation.process import command, CommandFailed
 
 
 class LocalOCRTests(unittest.IsolatedAsyncioTestCase):
@@ -30,7 +30,7 @@ class LocalOCRTests(unittest.IsolatedAsyncioTestCase):
         ocr = LocalOCR()
         with patch('media_moderation.ocr.command', AsyncMock(side_effect=FileNotFoundError)) as run:
             for _ in range(2):
-                with self.assertRaises(Unverifiable):
+                with self.assertRaisesRegex(Unverifiable, 'Tesseract não encontrado'):
                     await ocr.extract([b'jpeg'])
         run.assert_awaited_once()
 
@@ -38,8 +38,26 @@ class LocalOCRTests(unittest.IsolatedAsyncioTestCase):
         ocr = LocalOCR()
         ocr.language = 'eng'
         with patch('media_moderation.ocr.command', AsyncMock(side_effect=TimeoutError)):
-            with self.assertRaises(Unverifiable):
+            with self.assertRaisesRegex(Unverifiable, 'tempo limite durante leitura da imagem'):
                 await ocr.extract([b'jpeg'])
+
+    async def test_missing_language_is_distinct_from_missing_binary(self):
+        with patch('media_moderation.ocr.command', AsyncMock(return_value=b'List of available languages (0):\n')):
+            with self.assertRaisesRegex(Unverifiable, 'Idioma do Tesseract indisponível'):
+                await LocalOCR().extract([b'jpeg'])
+
+    async def test_exit_code_is_reported_without_image_or_process_output(self):
+        ocr = LocalOCR()
+        ocr.language = 'eng'
+        with patch('media_moderation.ocr.command', AsyncMock(side_effect=CommandFailed(1))):
+            with self.assertRaisesRegex(Unverifiable, r'leitura da imagem \(código 1\)'):
+                await ocr.extract([b'private image data'])
+        self.assertNotIn('private image data', ocr.last_error)
+        self.assertIsNone(ocr.language)
+
+    async def test_language_list_strips_surrounding_whitespace(self):
+        with patch('media_moderation.ocr.command', AsyncMock(side_effect=[b'  eng  \r\n', b'oi'])):
+            self.assertEqual(await LocalOCR().extract([b'jpeg']), 'oi')
 
     async def test_frames_are_processed_serially(self):
         ocr = LocalOCR()
@@ -67,6 +85,12 @@ class LocalOCRTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_nonzero_exit_preserves_status_without_sensitive_stderr(self):
+        with self.assertRaises(CommandFailed) as raised:
+            await command(sys.executable, '-c', 'import sys; sys.stderr.write("sensitive data"); sys.exit(2)')
+        self.assertEqual(raised.exception.returncode, 2)
+        self.assertNotIn('sensitive data', str(raised.exception))
+
     async def test_command_streams_input_and_output_without_shell(self):
         result = await command(sys.executable, '-c', 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())', input_data=b'benign')
         self.assertEqual(result, b'benign')
