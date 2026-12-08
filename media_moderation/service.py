@@ -16,6 +16,7 @@ from media_moderation.files import collect, download, detect, extension, image_f
 from media_moderation.provider import OpenAIModeration
 from media_moderation.rules import Result, permitted, unverified, VISUAL_CATEGORIES
 from media_moderation.worker_client import extract
+from media_moderation.ocr import LocalOCR
 from security.audit import embed
 from security.policy import is_security_owner
 from protection.common.log_channels import private_log_channel
@@ -35,11 +36,13 @@ class MediaService(AutomodService):
         self.provider = provider or OpenAIModeration(repository)
         self.text_repo = AutomodRepository()
         self.analysis_lock = asyncio.Lock()
+        self.local_ocr = LocalOCR()
 
     def cache_version(self, settings, text_settings=None):
         policy = {key: settings[key] for key in ('threshold', 'blocked_categories', 'frames', 'max_pixels', 'max_seconds')}
         policy['worker'] = config.MEDIA_WORKER_URL
-        policy['pipeline'] = 2
+        policy['pipeline'] = 3
+        policy['local_ocr'] = (config.MEDIA_LOCAL_OCR_ENABLED, config.MEDIA_OCR_LANG)
         policy['text_filters'] = {key: (text_settings or {}).get(key) for key in ('words', 'domains', 'invites')}
         return self.provider.version + ':' + hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -85,13 +88,24 @@ class MediaService(AutomodService):
                 if cached:
                     findings.append((cached, real, digest))
                     continue
-                text, qr, worker_complete = '', [], False
+                text, qr, worker_complete, ocr_complete = '', [], False, False
+                ocr_failure = None
                 if config.MEDIA_WORKER_URL:
                     frames, text, qr, suspect = await extract(data, settings)
+                    worker_complete = ocr_complete = True
+                elif real in {'image', 'gif'} and config.MEDIA_LOCAL_OCR_ENABLED:
+                    suspect = False
+                    try:
+                        text = await self.local_ocr.extract(frames)
+                        ocr_complete = True
+                    except Unverifiable as error:
+                        ocr_failure = str(error)
+                else:
+                    suspect = False
+                if ocr_complete:
                     if suspect or child_suspected(text + ' ' + ' '.join(qr)):
                         # Do not cache this classification or retain the extracted content.
                         return Result('child_safety', 'critical', reason='Sinal de proteção de menores; seguir procedimento seguro de denúncia'), real, None
-                    worker_complete = True
                 if real == 'video' and not frames:
                     raise Unverifiable('Vídeo exige worker externo de análise')
                 extracted = content_finding(text, {**TEXT_DEFAULTS, **text_settings})
@@ -113,9 +127,13 @@ class MediaService(AutomodService):
                 result = max(results, key=lambda x: (not x.review, x.category not in {'partial', 'unverified'},
                     x.category == 'unverified', x.score or 0)) if results else unverified('Nenhum quadro verificável')
                 if result.category == 'partial':
-                    result = replace(result, reason=('Amostragem sem alerta; não comprova segurança integral' if sampled else
-                        'Categorias consultadas sem alerta; demais categorias exigem revisão') +
-                        ('; OCR/QR indisponíveis' if not worker_complete else '') if all(x.model != 'local-v1' for x in results) else result.reason)
+                    if ocr_failure:
+                        result = unverified(ocr_failure)
+                    else:
+                        result = replace(result, reason=('Amostragem sem alerta; não comprova segurança integral' if sampled else
+                            'Categorias consultadas sem alerta; demais categorias exigem revisão') +
+                            ('; OCR indisponível' if not ocr_complete else '') +
+                            ('; QR indisponível' if not worker_complete else ''))
                 await self.repo.store(message.guild.id, digest, version, result, settings['cache_days'])
                 findings.append((result, real, digest))
             except (Unverifiable, aiohttp.ClientError, TimeoutError, OSError):

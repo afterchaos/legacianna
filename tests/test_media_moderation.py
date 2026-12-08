@@ -162,6 +162,56 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.download = patch('media_moderation.service.download', AsyncMock(return_value=image_bytes())).start()
         self.addCleanup(patch.stopall)
         patch('config.MEDIA_WORKER_URL', '').start()
+        patch('config.MEDIA_LOCAL_OCR_ENABLED', False).start()
+
+    async def test_local_ocr_detects_account_sale_without_worker_or_visual_api(self):
+        self.settings['ai_enabled'] = False
+        self.service.local_ocr.extract = AsyncMock(return_value='vendo conta discord dm!!')
+        with patch('config.MEDIA_LOCAL_OCR_ENABLED', True), patch('automod.service.apply_timeout', AsyncMock(return_value='applied')):
+            await self.service.process(self.message)
+        self.service.local_ocr.extract.assert_awaited_once()
+        self.assertEqual(self.repo.claim_media.await_args.args[1].category, 'accounts')
+        self.message.delete.assert_awaited_once()
+        self.provider.classify.assert_not_awaited()
+
+    async def test_benign_local_ocr_is_not_an_alert(self):
+        self.service.local_ocr.extract = AsyncMock(return_value='OIEEE PESSOAL TUDO BEM')
+        self.provider.classify.return_value = parse_response(model_response(), DEFAULTS)
+        with patch('config.MEDIA_LOCAL_OCR_ENABLED', True):
+            await self.service.process(self.message)
+        self.repo.claim_media.assert_not_awaited()
+        self.service.send_log.assert_not_awaited()
+
+    async def test_local_ocr_failure_does_not_disable_visual_moderation(self):
+        self.service.local_ocr.extract = AsyncMock(side_effect=Unverifiable('OCR local indisponível'))
+        with patch('config.MEDIA_LOCAL_OCR_ENABLED', True):
+            result, _, _ = await self.service.analyze_media(self.message, self.settings)
+        self.assertEqual(result.category, 'sexual')
+        self.assertFalse(result.review)
+        self.provider.classify.assert_awaited_once()
+
+    async def test_failed_local_ocr_is_not_cached_as_no_alert(self):
+        self.service.local_ocr.extract = AsyncMock(side_effect=Unverifiable('OCR local indisponível'))
+        self.provider.classify.return_value = parse_response(model_response(), DEFAULTS)
+        with patch('config.MEDIA_LOCAL_OCR_ENABLED', True):
+            result, _, _ = await self.service.analyze_media(self.message, self.settings)
+        self.assertEqual(result.category, 'unverified')
+        self.assertEqual(result.model, 'local-v1')
+
+    async def test_local_child_safety_signal_prevents_generic_ai(self):
+        self.service.local_ocr.extract = AsyncMock(return_value='csam')
+        with patch('config.MEDIA_LOCAL_OCR_ENABLED', True):
+            result, _, digest = await self.service.analyze_media(self.message, self.settings)
+        self.assertEqual(result.category, 'child_safety')
+        self.assertIsNone(digest)
+        self.provider.classify.assert_not_awaited()
+
+    async def test_external_worker_takes_precedence_over_local_ocr(self):
+        self.service.local_ocr.extract = AsyncMock()
+        with patch('config.MEDIA_LOCAL_OCR_ENABLED', True), patch('config.MEDIA_WORKER_URL', 'https://worker.example/analyze'), patch(
+                'media_moderation.service.extract', AsyncMock(return_value=([image_bytes()], '', [], False))):
+            await self.service.analyze_media(self.message, self.settings)
+        self.service.local_ocr.extract.assert_not_awaited()
 
     async def test_authorization_checked_before_download_and_ai(self):
         self.settings['permissions']['image']['allow'] = True

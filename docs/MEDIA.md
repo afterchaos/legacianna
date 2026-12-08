@@ -10,7 +10,10 @@ O módulo inicia **desativado**, em **observação**, sem IA e com envio de míd
    ```dotenv
    OPENAI_API_KEY=...
    MEDIA_MODERATION_MODEL=omni-moderation-latest
-   # Opcionais; necessários para vídeo, OCR e QR:
+   # OCR local: ativo por padrão; não requer API ou worker.
+   MEDIA_LOCAL_OCR_ENABLED=true
+   MEDIA_OCR_LANG=por+eng
+   # Worker opcional: necessário para vídeo e QR:
    MEDIA_WORKER_URL=https://seu-worker.example/analyze
    MEDIA_WORKER_TOKEN=um-segredo-longo
    ```
@@ -63,7 +66,7 @@ As listas de `domains` autorizam downloads HTTPS diretos do domínio e subdomín
 
 O bot usa assinatura real do arquivo, SHA-256 e Pillow com limites de resolução, quantidade de quadros e pixels cumulativos. Arquivos executáveis comuns são recusados por assinatura mesmo quando renomeados; scripts são bloqueados por extensão. Não há execução de anexos, extração de arquivos compactados nem antivírus completo. Formatos desconhecidos/corrompidos ficam não verificáveis. Dados binários são temporários em memória no bot.
 
-Imagens, GIFs/APNG/WebP animados, figurinhas raster, anexos e imagens/vídeos de embeds são processados. Figurinhas Lottie e formatos sem decodificador ficam não verificáveis. GIFs são amostrados ao longo da duração, incluindo o fim; quadros idênticos consecutivos não geram chamadas repetidas. GIFs acima de 300 quadros ou 60 milhões de pixels cumulativos não são decodificados. Vídeos exigem o worker externo; não há ffmpeg na Discloud. A aprovação de amostras nunca significa que todo o vídeo/GIF está seguro.
+Imagens, GIFs/APNG/WebP animados, figurinhas raster, anexos e imagens/vídeos de embeds são processados. Figurinhas Lottie e formatos sem decodificador ficam não verificáveis. GIFs são amostrados ao longo da duração, incluindo o fim; quadros idênticos consecutivos não geram chamadas repetidas. GIFs acima de 300 quadros ou 60 milhões de pixels cumulativos não são decodificados. Vídeos e QR exigem o worker externo; somente OCR por Tesseract é habilitado localmente na Discloud. A aprovação de amostras nunca significa que todo o vídeo/GIF está seguro.
 
 Padrões: 8 MiB/arquivo, 12 milhões de pixels, 60 segundos, até 6 quadros, fila de 50 mensagens, um processamento por vez, timeout de download de 15s, worker de 25s e IA de 10s por quadro. A análise total de uma mensagem tem prazo de 120s. Excesso de fila gera aviso técnico e alerta privado, limitado a um a cada 30 segundos; falhas de processamento geram aviso técnico com IDs, sem declarar segurança. A mensagem pode permanecer e exige revisão. URLs internas, credenciais em URLs, HTTP, redirecionamentos e respostas comprimidas são recusados. DNS é validado e a conexão usa os endereços públicos verificados.
 
@@ -85,6 +88,18 @@ O modelo **não cobre sozinho** ódio visual/símbolos extremistas, assédio vis
 
 Cada quadro único exige até uma requisição. Exemplo: 100 imagens e 20 GIFs com 6 quadros = até 220 requisições antes do cache. Padrões: 20 requisições/minuto globais por processo e 500/dia por servidor, com reserva atômica no PostgreSQL; falhas também consomem a reserva para impedir tentativas ilimitadas. A capacidade por minuto admite pequenas rajadas, sem fila ilimitada de requisições. Limites atingidos ou falhas do provedor produzem resultado não verificável. O worker externo tem custos próprios da hospedagem; nenhum serviço é contratado automaticamente.
 
+## OCR local na Discloud Gold
+
+O OCR de imagens e dos quadros já amostrados de GIFs roda no próprio bot, sem API paga, worker HTTP ou nova dependência Python. O `discloud.config` inclui `APT=tesseract`. Reenvie/reimplante o aplicativo na Discloud para instalar esse pacote; apenas reiniciar uma instalação antiga pode não instalar a nova dependência.
+
+`MEDIA_LOCAL_OCR_ENABLED` é `true` por padrão. `MEDIA_OCR_LANG` prefere `por+eng`: o bot consulta os idiomas disponíveis e usa os solicitados que estiverem instalados, recorrendo a `eng` se necessário. O pacote APT pode não incluir português; não há download automático de idiomas. O OCR em inglês também lê palavras em letras latinas, mas a acurácia com acentos pode variar.
+
+Cada subprocesso usa uma thread (`OMP_THREAD_LIMIT=1`), recebe somente um quadro por vez pela entrada padrão e tem timeout de 5 segundos. A extração completa tem prazo de 20 segundos e limite de 12 mil caracteres, com até 12 quadros já reduzidos a 1280×1280 pelo pipeline. Não há shell nem gravação permanente de arquivos. Timeout, cancelamento ou excesso de saída encerram e aguardam o subprocesso. Falhas do OCR aplicam espera de 60 segundos antes de nova tentativa; não são cacheadas como resultado sem alerta e não impedem a classificação visual de confirmar uma infração.
+
+Com `MEDIA_WORKER_URL` configurado, o worker externo continua tendo prioridade. Para usar só o OCR local, deixe essa variável vazia. QR Codes e vídeos continuam dependendo do worker externo, sem instalar OpenCV ou ffmpeg no bot. O módulo segue desativado por padrão e mantém observação, permissões, punições e imunidades existentes.
+
+Depois da implantação, `/media test` com uma imagem benigna contendo `vendo conta discord dm!!` deve retornar `accounts`; o teste não exclui nem pune. Para aplicação nas mensagens, habilite o módulo e desative observação conforme as instruções acima.
+
 ## Worker externo opcional
 
 O código está em `scripts/media_worker.py`. Em máquina/container separado, instale as dependências normais do projeto, `scripts/media_worker_requirements.txt`, **ffmpeg/ffprobe** e **Tesseract** com idiomas `por` e `eng`. Execute a partir da raiz do projeto:
@@ -98,6 +113,19 @@ Exponha `/analyze` por proxy HTTPS autenticado pelo token, com limite de corpo d
 
 O worker aceita somente bytes de mídia, não URLs. Usa ffprobe para duração/resolução e ffmpeg para quadros distribuídos; Tesseract extrai texto e OpenCV decodifica QR, sem seguir seus destinos. Comandos são executados com argumentos fixos, sem shell; subprocessos têm timeout/limite de saída e são encerrados na falha. Vídeos são temporários em diretório removido ao terminar, inclusive após erros. Há somente uma requisição ativa; novas requisições recebem 503. A resposta traz quadros JPEG em base64, texto, destinos de QR e indicadores de conclusão; a resposta é validada pelo bot. Não existe armazenamento permanente de mídias.
 
+### Opção gratuita para testes: Render
+
+O repositório inclui `scripts/media_worker.Dockerfile`, que instala Tesseract (português/inglês), OpenCV e ffmpeg. Ele copia somente os diretórios de código necessários, sem copiar o `.env` da raiz, e executa o worker sem privilégios de root.
+
+1. Envie as alterações para seu repositório GitHub.
+2. No Render, crie **New → Web Service**, conecte o repositório e escolha **Docker**.
+3. Deixe **Root Directory** vazio e informe **Dockerfile Path**: `scripts/media_worker.Dockerfile`.
+4. Escolha a instância **Free**, desative o deploy automático se quiser publicar apenas manualmente, e cadastre `MEDIA_WORKER_TOKEN` como variável secreta com um valor longo e aleatório. Não coloque as chaves do bot/OpenAI/banco neste serviço.
+5. Publique manualmente. Use a URL HTTPS gerada pelo Render acrescida de `/analyze` como `MEDIA_WORKER_URL` no ambiente do bot. Configure o mesmo `MEDIA_WORKER_TOKEN` nos dois ambientes e reinicie o bot.
+6. Teste com uma imagem benigna em `/media test`, por exemplo contendo `vendo conta discord dm!!`; o resultado esperado com OCR funcionando é a categoria `accounts`. O teste não aplica medidas. Para mensagens normais, o módulo precisa estar habilitado e fora de observação para excluir.
+
+O host é definido como `0.0.0.0` pelo Dockerfile; o worker respeita `PORT` fornecido pela hospedagem. A [instância gratuita do Render](https://render.com/docs/free) adormece após 15 minutos sem tráfego e pode levar cerca de um minuto para acordar. Isso excede o timeout de 25 segundos do cliente: a primeira análise pode ficar não verificável. Acorde o serviço abrindo sua URL no navegador e aguarde antes de testar novamente (um 404/405 após iniciar é normal, pois o endpoint usa POST autenticado). Há limites mensais de horas, banda e builds. Essa opção serve para testes e uso limitado; não garante OCR contínuo nem desempenho suficiente para vídeos. Nenhum deploy é executado pelo projeto automaticamente.
+
 ## Proteção de menores e limitações
 
 Não existe um detector especializado autorizado configurado neste projeto. Sinais textuais em mensagem/nome de arquivo ou OCR/QR interrompem a análise genérica; suspeitas não são enviadas à OpenAI, reenviadas em logs ou cacheadas. Registros contêm somente IDs e motivo fixo. No worker, um sinal impede que quadros/textos sejam devolvidos ao bot. Não utilize `/media test` com material suspeito.
@@ -110,6 +138,6 @@ OCR/QR, amostragem e classificadores têm falsos negativos e falsos positivos. N
 
 Criados: `media_moderation/` (regras, downloads/quadros, provedor, worker client, repositório e serviço), `cogs/media.py`, `migrations/010_media_moderation.sql`, `scripts/media_worker.py`, `scripts/media_worker_requirements.txt`, `tests/test_media_moderation.py` e este documento. Modificados: `config.py`, `main.py`, `README.md` e os nomes de categorias compartilhados em `automod/service.py`.
 
-Execute `python -m unittest discover -s tests -p 'test_media_moderation.py'`. Os testes usam imagens benignas e respostas simuladas para permissões, formato real, GIFs, amostragem de vídeos, OCR/QR, cache, falhas da API, limites, SSRF, observação, edições, imunidade existente e ausência de punição duplicada. Não validam a acurácia real da IA, os binários OCR/ffmpeg/OpenCV de um host externo nem uma conexão real ao Supabase/Discord. Faça a homologação em observação antes de habilitar medidas.
+Execute `python -m unittest discover -s tests -p 'test_media*.py'`. Os testes usam imagens benignas e respostas simuladas para permissões, formato real, GIFs, amostragem de vídeos, OCR/QR, cache, falhas da API, limites, SSRF, observação, edições, imunidade existente e ausência de punição duplicada. O OCR local tem testes de idiomas, fallback, serialização, texto benigno, comércio de contas, falhas e limites; os testes do executor usam subprocessos reais do Python para verificar entrada/saída, timeout e cancelamento. Não validam a acurácia real da IA, o Tesseract instalado na Discloud, os binários OCR/ffmpeg/OpenCV de um host externo nem uma conexão real ao Supabase/Discord. Faça a homologação em observação antes de habilitar medidas.
 
-Validação inicial: suíte completa com 715 testes aprovados. Após a correção dos alertas sem infração e das medidas de OCR/QR, os 53 testes focados do módulo passaram. `git diff --check` não apontou erros. A migration e os serviços externos não foram executados no ambiente real.
+Validação inicial: suíte completa com 715 testes aprovados. Após a integração do OCR local, os 69 testes focados de mídia/OCR passaram. `git diff --check` não apontou erros. A migration, a instalação APT e os serviços externos não foram executados no ambiente real.

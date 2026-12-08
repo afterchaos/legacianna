@@ -11,36 +11,10 @@ from aiohttp import web
 
 from media_moderation.files import detect, image_frames, Unverifiable
 from media_moderation.rules import DEFAULTS, validate
+from media_moderation.process import command
 from media_moderation.service import child_suspected
 
 MAX_BODY = 20 * 1024 * 1024
-
-
-async def command(*args, input_data=None, limit=2 * 1024 * 1024):
-    process = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE if input_data else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-    async def read():
-        data = bytearray()
-        while chunk := await process.stdout.read(65536):
-            data.extend(chunk)
-            if len(data) > limit:
-                raise Unverifiable('Worker output limit')
-        return bytes(data)
-    async def write():
-        if input_data:
-            process.stdin.write(input_data)
-            await process.stdin.drain()
-            process.stdin.close()
-    try:
-        async with asyncio.timeout(8):
-            output, _ = await asyncio.gather(read(), write())
-            if await process.wait():
-                raise Unverifiable('Worker command failed')
-            return output
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
 
 
 async def video_frames(data, settings):
@@ -130,4 +104,5 @@ def create_app():
 
 
 if __name__ == '__main__':
-    web.run_app(create_app(), host='127.0.0.1', port=int(os.getenv('MEDIA_WORKER_PORT', '8080')), access_log=None)
+    web.run_app(create_app(), host=os.getenv('MEDIA_WORKER_HOST', '127.0.0.1'),
+        port=int(os.getenv('PORT') or os.getenv('MEDIA_WORKER_PORT', '8080')), access_log=None)
