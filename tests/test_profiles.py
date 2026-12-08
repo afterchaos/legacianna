@@ -109,6 +109,22 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         self.member.edit.assert_awaited_once()
         self.service.send_log.assert_awaited_once()
 
+    async def test_startup_moderates_name_that_was_already_wrong_before_restart(self):
+        self.member.global_name = 'vendo conta hackeada'
+        self.bot.guilds = [self.guild]
+        cog = Profile(self.bot)
+        cog.ready = True
+        cog.repo, cog.service = self.repo, self.service
+        cog.task = asyncio.create_task(cog.worker())
+        try:
+            await cog.on_ready()
+            await cog.startup_task
+            await cog.queue.join()
+            self.member.edit.assert_awaited_once()
+            self.service.send_log.assert_awaited_once()
+        finally:
+            await cog.cog_unload()
+
     async def test_three_flagged_fields_create_one_report_and_one_notification(self):
         self.member.name = self.member.global_name = self.member.nick = 'vendo conta hackeada'
         await self.service.scan(self.member, manual=True)
@@ -322,7 +338,7 @@ class ProfileCogTests(unittest.IsolatedAsyncioTestCase):
         self.member.guild.get_member = Mock(return_value=self.member)
         self.member.guild.fetch_member = AsyncMock(return_value=self.member)
         self.cog = Profile(NS(guilds=[self.member.guild]))
-        self.cog.repo.settings = AsyncMock(return_value={'enabled': True})
+        self.cog.repo.settings = AsyncMock(return_value={**DEFAULTS, 'enabled': True})
         self.cog.ready = True
 
     async def test_join_and_edits_coalesce_to_one_pending_job(self):
@@ -384,6 +400,45 @@ class ProfileCogTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         self.member.guild.fetch_member.assert_not_awaited()
+
+    async def test_startup_ignores_clean_names_and_does_not_repeat_after_reconnect(self):
+        self.member.name = 'Jogador Legacy'
+        self.member.guild.members = [self.member]
+        self.cog.service.text_repo.settings = AsyncMock(return_value=copy.deepcopy(TEXT_DEFAULTS))
+        await self.cog.on_ready()
+        await self.cog.startup_task
+        first_task = self.cog.startup_task
+        await self.cog.on_ready()
+        self.assertIs(self.cog.startup_task, first_task)
+        self.assertTrue(self.cog.queue.empty())
+        self.member.guild.fetch_member.assert_not_awaited()
+
+    async def test_startup_skips_disabled_guild_without_reading_filters(self):
+        self.cog.repo.settings.return_value = {**DEFAULTS, 'enabled': False}
+        self.cog.service.text_repo.settings = AsyncMock()
+        await self.cog.on_ready()
+        await self.cog.startup_task
+        self.cog.service.text_repo.settings.assert_not_awaited()
+        self.assertTrue(self.cog.queue.empty())
+
+    async def test_startup_waits_for_queue_space_instead_of_dropping_suspects(self):
+        guild = self.member.guild
+        self.member.name = 'vendo conta hackeada'
+        other = NS(id=3, bot=False, guild=guild, roles=[], name='vendo conta hackeada')
+        guild.members = [self.member, other]
+        guild.fetch_member.side_effect = lambda user_id: self.member if user_id == 2 else other
+        self.cog.service.text_repo.settings = AsyncMock(return_value=copy.deepcopy(TEXT_DEFAULTS))
+        self.cog.repo.settings.return_value = {**DEFAULTS, 'enabled': True}
+        self.cog.service.scan = AsyncMock()
+        self.cog.queue = asyncio.Queue(maxsize=1)
+        self.cog.task = asyncio.create_task(self.cog.worker())
+        try:
+            await self.cog.on_ready()
+            await asyncio.wait_for(self.cog.startup_task, 2)
+            await self.cog.queue.join()
+            self.assertEqual(self.cog.service.scan.await_count, 2)
+        finally:
+            await self.cog.cog_unload()
 
 
 class ValidationTests(unittest.TestCase):

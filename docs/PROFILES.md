@@ -60,7 +60,9 @@ Eventos: `on_member_join`, `on_member_update` (nomes, apelido, cargos e imagens 
 
 Há uma fila de 100 usuários, um worker e prazo de 90 segundos por verificação. Eventos pendentes do mesmo usuário são agrupados. Perfil e política idênticos podem ser dispensados por cinco minutos. Os caches em memória são limitados a mil entradas. A deduplicação persistente considera o valor de cada campo e evita repetir sua ocorrência/medida por uma hora; a correção do apelido não cria novos registros dos nomes globais que permaneceram iguais. Mudanças no próprio campo, nos filtros, na configuração ou classificação permitem novos registros. Trocar de observação para aplicação permite uma nova ação. Os achados de vários campos na mesma análise aparecem em um único relatório privado, mantendo o histórico individual das ocorrências. Excesso de fila gera aviso técnico limitado a um a cada 30 segundos.
 
-Não faz varredura completa no início nem polling contínuo dos perfis. Para membros antigos que não emitiram eventos, use `/profile scan`. As notificações e ações do Discord respeitam os rate limits da biblioteca; falhas de mensagem privada não interrompem o registro da ocorrência.
+No início, uma tarefa verifica os nomes dos membros em cache com os filtros locais e encaminha somente os suspeitos à fila existente, aguardando espaço quando necessário. Não baixa avatares/banners de todos os membros nessa etapa nem faz polling contínuo. Essa checagem ocorre uma vez por execução, sem repetir em reconexões. Para membros não presentes no cache ou verificações completas sem evento, use `/profile scan`. As notificações e ações do Discord respeitam os rate limits da biblioteca; falhas de mensagem privada não interrompem o registro da ocorrência.
+
+Diagnóstico no console: `profile_runtime version=profile-auto-v3 schema_ready=True` confirma o carregamento desta versão e do schema. `profile_startup_names` informa quantos membros estavam em cache e quantos nomes foram agendados por servidor. `profile_startup_failed`/`profile_scan_failed` identificam falhas sem registrar nomes ou imagens. Um simples reinício não atualiza arquivos que ainda não foram enviados à hospedagem.
 
 ## Arquivos e testes
 
@@ -68,4 +70,4 @@ Criados: `security/profiles.py`, `cogs/profile.py`, `migrations/011_profile_mode
 
 Teste focado: `python -m unittest discover -s tests -p test_profiles.py`. Os testes usam nomes benignos e classificações visuais simuladas, sem material ilegal, chamadas reais da API, Discord ou Supabase. Validam nomes, exceções, suspeita de imitação, cache, hierarquia, observação, imunidade existente, atualização de perfil durante a análise, indisponibilidade e confidencialidade dos logs. É necessário homologar no Discord/Supabase após aplicar a migration manualmente.
 
-Validação inicial: suíte completa com 784 testes aprovados. Após as correções de acionamento automático e agrupamento, 39 testes focados aprovados. `git diff --check` sem erros. Nenhuma migration ou implantação foi executada em produção.
+Validação inicial: suíte completa com 784 testes aprovados. Após as correções de acionamento automático, agrupamento e retomada inicial, 43 testes focados aprovados. `git diff --check` sem erros. Nenhuma migration ou implantação foi executada em produção.

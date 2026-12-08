@@ -11,9 +11,12 @@ from discord.ext import commands
 from cogs.security import acknowledge, respond
 from protection.common.log_channels import private_log_channel
 from security.policy import is_security_owner
-from security.profiles import DEFAULTS, ProfileRepository, ProfileService, validate, FIELDS, ACTIONS
+from security.profiles import DEFAULTS, ProfileRepository, ProfileService, validate, FIELDS, ACTIONS, excluded
+from automod.rules import content_finding
+from media_moderation.service import child_suspected
 
 log = logging.getLogger('legacianna.profile')
+RUNTIME_VERSION = 'profile-auto-v3'
 SECTIONS = {'config': [key for key in DEFAULTS if key not in ('users', 'roles')], 'exceptions': ['users', 'roles']}
 
 
@@ -85,6 +88,7 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
         self.queue = asyncio.Queue(maxsize=100)
         self.pending = set()
         self.task = None
+        self.startup_task = None
         self.next_notice = 0
         self.message_profiles = OrderedDict()
 
@@ -97,11 +101,45 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
             self.task = asyncio.create_task(self.worker())
         else:
             log.warning('profile_schema_pending module_disabled=true migration=011')
+        log.info('profile_runtime version=%s schema_ready=%s', RUNTIME_VERSION, self.ready)
 
     async def cog_unload(self):
-        if self.task:
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
+        tasks = [task for task in (self.startup_task, self.task) if task is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        if self.ready and self.startup_task is None:
+            self.startup_task = asyncio.create_task(self.check_existing_names())
+
+    async def check_existing_names(self):
+        for guild in self.bot.guilds:
+            scheduled = 0
+            try:
+                settings = await self.repo.settings(guild.id)
+                if not settings['enabled']:
+                    continue
+                filters = await self.service.text_repo.settings(guild.id)
+                for member in guild.members:
+                    if excluded(member, settings):
+                        continue
+                    names = [getattr(member, field, None) or '' for field in ('name', 'global_name', 'nick')]
+                    if any(content_finding(name, filters) or child_suspected(name) for name in names):
+                        key = (guild.id, member.id)
+                        if key not in self.pending:
+                            self.pending.add(key)
+                            try:
+                                await self.queue.put((guild, member.id))
+                            except BaseException:
+                                self.pending.discard(key)
+                                raise
+                            scheduled += 1
+                    await asyncio.sleep(0)
+                log.info('profile_startup_names guild=%s members=%s scheduled=%s', guild.id, len(guild.members), scheduled)
+            except Exception as error:
+                log.warning('profile_startup_failed guild=%s type=%s', guild.id, type(error).__name__)
 
     async def interaction_check(self, interaction):
         return await authorize(self, interaction)
