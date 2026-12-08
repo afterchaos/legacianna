@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import re
 from dataclasses import replace
 
@@ -18,6 +19,8 @@ from media_moderation.worker_client import extract
 from security.audit import embed
 from security.policy import is_security_owner
 from protection.common.log_channels import private_log_channel
+
+log = logging.getLogger('legacianna.media')
 
 
 def child_suspected(text):
@@ -173,6 +176,11 @@ class MediaService(AutomodService):
         return channel if private_log_channel(message.guild, channel) else None
 
     async def send_log(self, message, settings, finding, number, action, deleted, *, containment=None):
+        if not deleted and settings.get('enabled', True):
+            try:
+                await message.add_reaction('🔎')
+            except discord.HTTPException:
+                log.warning('media_marker_failed guild=%s message=%s incident=%s', message.guild.id, message.id, number)
         _, result, kind, digest = self.log_details
         name = discord.utils.escape_markdown(discord.utils.escape_mentions(str(message.author)))[:120]
         card = embed('Mídias • revisão prioritária' if result.severity == 'critical' else 'Mídias • ocorrência',

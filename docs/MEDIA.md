@@ -25,6 +25,8 @@ O bot precisa de Message Content Intent e Server Members Intent (já solicitados
 
 Os registros de mídia, incluindo alertas de fila, usam exclusivamente `log_channel_id` de `/media config`, independentemente do canal de palavras proibidas da central de segurança. O log identifica o remetente por menção, nome de usuário e ID, além do canal e ID da mensagem, sem reproduzir a mídia. As menções não geram notificações. Se o destino estiver inválido ou deixar de ser privado, não há redirecionamento para outro canal.
 
+Mensagens com ocorrência de mídia que não forem excluídas recebem a reação 🔎, inclusive em observação ou revisão de cobertura parcial. A marca indica que houve análise e não confirma infração. O bot precisa de Adicionar reações e Ler histórico de mensagens. Se não puder reagir, o registro privado continua sendo enviado normalmente.
+
 ## Comandos
 
 | Comando | Uso |

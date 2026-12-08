@@ -333,7 +333,7 @@ class MediaLogTests(unittest.IsolatedAsyncioTestCase):
         author = Mock(id=2)
         author.__str__ = Mock(return_value='usuario_teste @everyone')
         self.message = NS(id=9, guild=self.guild, author=author, channel=NS(id=3),
-            content='conteúdo que não deve aparecer no log')
+            content='conteúdo que não deve aparecer no log', add_reaction=AsyncMock())
         self.service = MediaService(NS(), NS())
         self.service.log_details = (174, Result('sexual', 'severe', .92, 'Possível conteúdo sexual explícito', True), 'image', 'a' * 64)
 
@@ -354,6 +354,24 @@ class MediaLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fields['Mensagem'], '9')
         self.assertNotIn(self.message.content, str(kwargs['embed'].to_dict()))
         self.assertEqual(kwargs['allowed_mentions'].to_dict(), discord.AllowedMentions.none().to_dict())
+        self.message.add_reaction.assert_awaited_once_with('🔎')
+
+    async def test_deleted_messages_are_not_marked(self):
+        with patch('media_moderation.service.private_log_channel', return_value=True):
+            await self.service.send_log(self.message, {'log_channel_id': 100}, None, 174, 'deleted', True)
+        self.message.add_reaction.assert_not_awaited()
+        self.media_channel.send.assert_awaited_once()
+
+    async def test_reaction_failure_does_not_prevent_private_log(self):
+        self.message.add_reaction.side_effect = discord.Forbidden(NS(status=403, reason='Forbidden'), 'Simulated')
+        with patch('media_moderation.service.private_log_channel', return_value=True):
+            await self.service.send_log(self.message, {'log_channel_id': 100}, None, 174, 'observed', False)
+        self.media_channel.send.assert_awaited_once()
+
+    async def test_disabled_module_does_not_mark_message(self):
+        with patch('media_moderation.service.private_log_channel', return_value=True):
+            await self.service.send_log(self.message, {'log_channel_id': 100, 'enabled': False}, None, 174, 'observed', False)
+        self.message.add_reaction.assert_not_awaited()
 
     async def test_invalid_media_channel_does_not_fall_back_to_word_logs(self):
         with patch('media_moderation.service.private_log_channel', return_value=False):
