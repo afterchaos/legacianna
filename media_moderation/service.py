@@ -39,6 +39,7 @@ class MediaService(AutomodService):
     def cache_version(self, settings, text_settings=None):
         policy = {key: settings[key] for key in ('threshold', 'blocked_categories', 'frames', 'max_pixels', 'max_seconds')}
         policy['worker'] = config.MEDIA_WORKER_URL
+        policy['pipeline'] = 2
         policy['text_filters'] = {key: (text_settings or {}).get(key) for key in ('words', 'domains', 'invites')}
         return self.provider.version + ':' + hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -96,12 +97,12 @@ class MediaService(AutomodService):
                 extracted = content_finding(text, {**TEXT_DEFAULTS, **text_settings})
                 if extracted and (extracted.category not in VISUAL_CATEGORIES or extracted.category in settings['blocked_categories']):
                     result = Result(extracted.category, extracted.severity, reason=extracted.reason,
-                        review=True, model='ocr-local-rules-v1')
+                        review=extracted.source == 'review', model='ocr-local-rules-v2')
                     findings.append((result, real, digest))
                     continue
                 targets = link_targets(text + '\n' + '\n'.join(qr))
                 if any(not allowed_link(host, path, text_settings) for host, path in targets):
-                    findings.append((Result('links', reason='Destino não autorizado encontrado por OCR ou QR; endereço ocultado', review=True), real, digest))
+                    findings.append((Result('links', reason='Destino não autorizado encontrado por OCR ou QR; endereço ocultado', review=False), real, digest))
                     continue
                 results = []
                 for frame in frames:
@@ -131,6 +132,8 @@ class MediaService(AutomodService):
             if outcome is None:
                 return
             result, kind, digest = outcome
+            if result.category == 'partial':
+                return
             review_only = result.review
             if result.category in {'unverified', 'child_safety'} and settings['unverified'] == 'delete':
                 review_only = False

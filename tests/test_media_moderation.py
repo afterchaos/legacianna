@@ -224,7 +224,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             self.service.text_repo.settings.return_value = {**TEXT_DEFAULTS, 'words': ['expressao teste']}
             result, _, _ = await self.service.analyze_media(self.message, self.settings)
         self.assertEqual(result.category, 'custom')
-        self.assertTrue(result.review)
+        self.assertFalse(result.review)
         self.provider.classify.assert_not_awaited()
 
     async def test_qr_destinations_filtered_without_being_fetched(self):
@@ -270,7 +270,54 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.provider.classify.return_value = parse_response(model_response(), DEFAULTS)
         await self.service.process(self.message)
         self.message.delete.assert_not_awaited()
-        self.repo.finish.assert_awaited_once_with(1, 'observed', False, None, None)
+        self.repo.claim_media.assert_not_awaited()
+        self.repo.finish.assert_not_awaited()
+        self.service.send_log.assert_not_awaited()
+
+    async def test_benign_ocr_greeting_does_not_create_alert_or_mark_message(self):
+        self.provider.classify.return_value = parse_response(model_response(), DEFAULTS)
+        with patch('config.MEDIA_WORKER_URL', 'https://worker.example/analyze'), patch('media_moderation.service.extract',
+                AsyncMock(return_value=([image_bytes()], 'OIEEE PESSOAL TUDO BEM', [], False))):
+            await self.service.process(self.message)
+        self.repo.claim_media.assert_not_awaited()
+        self.message.delete.assert_not_awaited()
+        self.service.send_log.assert_not_awaited()
+
+    async def test_confirmed_ocr_word_is_deleted_without_visual_ai(self):
+        self.settings['ai_enabled'] = False
+        self.service.text_repo.settings.return_value = {**TEXT_DEFAULTS, 'words': ['expressao teste']}
+        with patch('config.MEDIA_WORKER_URL', 'https://worker.example/analyze'), patch('media_moderation.service.extract',
+                AsyncMock(return_value=([image_bytes()], 'expressao teste', [], False))):
+            await self.service.process(self.message)
+        self.message.delete.assert_awaited_once()
+        self.author.send.assert_awaited_once()
+        self.provider.classify.assert_not_awaited()
+        self.assertEqual(self.repo.finish.await_args.args[1], 'warning')
+
+    async def test_confirmed_ocr_word_in_observation_is_not_deleted(self):
+        self.settings['observe'] = True
+        self.service.text_repo.settings.return_value = {**TEXT_DEFAULTS, 'words': ['expressao teste']}
+        with patch('config.MEDIA_WORKER_URL', 'https://worker.example/analyze'), patch('media_moderation.service.extract',
+                AsyncMock(return_value=([image_bytes()], 'expressao teste', [], False))):
+            await self.service.process(self.message)
+        self.message.delete.assert_not_awaited()
+        self.assertEqual(self.repo.finish.await_args.args[1], 'observed')
+
+    async def test_contextual_ocr_report_still_requires_review(self):
+        with patch('config.MEDIA_WORKER_URL', 'https://worker.example/analyze'), patch('media_moderation.service.extract',
+                AsyncMock(return_value=([image_bytes()], 'denuncia: vendo conta discord', [], False))):
+            await self.service.process(self.message)
+        self.message.delete.assert_not_awaited()
+        self.assertEqual(self.repo.claim_media.await_args.args[1].source, 'review')
+        self.assertEqual(self.repo.finish.await_args.args[1], 'observed')
+
+    async def test_unauthorized_qr_link_is_deleted_without_timeout(self):
+        with patch('config.MEDIA_WORKER_URL', 'https://worker.example/analyze'), patch('media_moderation.service.extract',
+                AsyncMock(return_value=([image_bytes()], '', ['https://evil.example'], False))):
+            await self.service.process(self.message)
+        self.message.delete.assert_awaited_once()
+        self.guild.fetch_member.assert_not_awaited()
+        self.assertEqual(self.repo.finish.await_args.args[1], 'deleted')
 
     async def test_confirmed_explicit_content_reuses_timeout_action(self):
         with patch('automod.service.apply_timeout', AsyncMock(return_value='applied')) as apply:
