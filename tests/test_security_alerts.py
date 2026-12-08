@@ -24,6 +24,11 @@ class GroupedAlertTests(unittest.IsolatedAsyncioTestCase):
         self.edit_interval.start()
         self.logger = patch('security.audit.log')
         self.logger.start()
+        # Delivery/routing privacy is covered by test_log_channels; these tests
+        # isolate grouping with lightweight channel doubles.
+        privacy = patch('protection.common.log_channels.private_log_channel', return_value=True)
+        privacy.start()
+        self.addCleanup(privacy.stop)
         self.addCleanup(self.initial_delay.stop)
         self.addCleanup(self.edit_interval.stop)
         self.addCleanup(self.logger.stop)
@@ -180,7 +185,7 @@ class GroupedAlertTests(unittest.IsolatedAsyncioTestCase):
         self.channel.send.assert_awaited_once()
         self.assertEqual(len(fixture.repo.logs),20)
         card=self.channel.send.await_args.kwargs['embed']
-        self.assertEqual(card.fields[0].value,'1')
+        self.assertFalse(any(field.name == 'Eventos reunidos' for field in card.fields))
         self.assertFalse(any(field.name == 'Cargo' for field in card.fields))
         self.assertLessEqual(len(card),6000)
 
@@ -224,7 +229,7 @@ class GroupedAlertTests(unittest.IsolatedAsyncioTestCase):
         card=self.channel.send.await_args.kwargs['embed']
         cargo=next(field.value for field in card.fields if field.name=='Cargo')
         self.assertEqual(cargo,'<@&20>\nID: `20`')
-        self.assertEqual(card.fields[0].value,'1')
+        self.assertFalse(any(field.name == 'Eventos reunidos' for field in card.fields))
         self.assertEqual(len(calls),1)
         self.assertEqual(fixture.repo.logs[-1][2],'role_position_changed')
         self.assertTrue(all(log[2]=='role_position_observed' for log in fixture.repo.logs[:-1]))
@@ -247,7 +252,7 @@ class GroupedAlertTests(unittest.IsolatedAsyncioTestCase):
         self.channel.send.assert_awaited_once()
         card=self.channel.send.await_args.kwargs['embed']
         self.assertFalse(any(field.name=='Cargo' for field in card.fields))
-        self.assertEqual(card.fields[0].value,'1')
+        self.assertFalse(any(field.name == 'Eventos reunidos' for field in card.fields))
         self.assertEqual(len(calls),1)
         self.assertTrue(all(log[3]['details']['result']=='observed_only' for log in fixture.repo.logs))
 

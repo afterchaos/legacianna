@@ -70,8 +70,8 @@ class AntiRaidService(EmergencyService, QuarantineService):
         if security:
             grouped = 'quarentena' in title.lower() or 'revisão necessária' in title.lower()
             security.audit.notify(guild.id, settings['log_channel_id'], title, description,
-                critical=True, fields=fields or [('Detalhes', description, False)],
-                group_key='antiraid:' + title if grouped else None, category=category or category_for(title + ' ' + description))
+                critical=True, fields=fields,
+                group_key='antiraid:' + title if grouped else None, category=category or category_for(title))
         else:
             log.error('antiraid_notification_unavailable guild=%s', guild.id)
 

@@ -18,7 +18,9 @@ A tela principal não mostra uma grade de botões. Formulários específicos só
 ## Configuração inicial
 
 1. Em **Configurações → Canal geral de registros**, escolha um canal privado acessível ao bot. Esse passo não exige verificação nem cargo de quarentena.
-2. Se quiser separar os registros, use **Destinos dos registros por categoria**. Destinos vazios usam o canal geral.
+2. Se quiser separar os registros, use **Destinos dos registros por categoria**. Destinos vazios usam alternativas relacionadas ou o canal geral, desde que ele não esteja reservado a outra categoria. Se nenhum destino privado estiver disponível, consulte `/seguranca historico` e corrija o canal no painel.
+
+Um evento isolado mantém seu título, descrição e resultado. Sequências relacionadas atualizam o mesmo aviso, sem resumos de apenas um evento. A contenção administrativa reúne as medidas verificadas em um único relatório; o executor mantém a auditoria no banco sem publicar outro relatório. No AutoMod, filtro e punição compartilham um aviso quando ambos têm o mesmo destino; canais distintos recebem os detalhes de sua própria categoria.
 3. Em **Proteção → Alterar modo das proteções**, escolha uma proteção e um modo. Revise a confirmação antes de salvar.
 4. Em **Recuperação**, crie a primeira cópia de uma estrutura saudável. Ative backups automáticos se desejar.
 5. Configure quarentena/verificação apenas se for usar esses recursos. A recuperação cria os recursos operacionais necessários ao reset sem exigir configuração prévia.

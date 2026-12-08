@@ -158,6 +158,16 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.guild.fetch_member.assert_not_awaited()
         self.repo.finish.assert_awaited_with(42,'observed',{})
 
+    async def test_incident_has_one_readable_report_and_suppresses_executor_report(self):
+        await self.service.process(self.event)
+        self.service.notify.assert_awaited_once()
+        self.assertFalse(self.service.containment.apply.call_args.args[1]['notify_containment'])
+        report = self.service.notify.call_args
+        self.assertIn('Excluir canais', report.args[3])
+        fields = dict((name, value) for name, value, _ in report.kwargs['fields'])
+        self.assertNotIn('Resultado verificado', fields)
+        self.assertIn('sem permissões perigosas', fields['Medidas verificadas'])
+
     async def test_owner_is_observed_not_punished(self):
         self.event.user_id=1
         await self.service.process(self.event)

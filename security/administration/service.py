@@ -10,7 +10,7 @@ import discord
 from protection.common.containment import AttackerContainment
 from antiraid.rules import Evidence
 from antiraid.repository import decoded
-from security.administration.rules import classify, changed_fields, detect, Detection, isolated_legacy_incident
+from security.administration.rules import classify, changed_fields, detect, Detection, isolated_legacy_incident, LABELS
 from protection.common.coordination import coordinator
 from protection.common import lockdown
 from protection.common.journal import ActionJournal
@@ -119,6 +119,7 @@ class AntiNukeService:
                     f'Incidente #{number} • autor `{actor}` • {", ".join(decision.actions)}. Nenhuma contenção aplicada.')
                 return
             result = {}
+            containment_state = {'incident_id': f'antinuke-{number}'}
             try:
                 # Fresh member and role inventory; never mutate cached attribution or guess who acted.
                 member = await guild.fetch_member(actor)
@@ -126,8 +127,11 @@ class AntiNukeService:
                     adapter = SimpleNamespace(bot=self.bot, repo=self.journal, notify=self.notify, failure=self.failure)
                     self.containment = AttackerContainment(adapter)
                 effective = dict(enabled=True, observe=False, remove_attacker_roles=settings['remove_powers'],
-                                 timeout_attackers=False, timeout_minutes=30, log_channel_id=None)
-                contained = await self.containment.apply(member, effective, {'incident_id': f'antinuke-{number}'})
+                                 timeout_attackers=False, timeout_minutes=30, log_channel_id=None,
+                                 notify_containment=False)
+                contained = await self.containment.apply(member, effective, containment_state)
+                if containment_state.get('containment_report'):
+                    result['containment'] = containment_state['containment_report']
                 result['powers_removed'] = bool(contained and not contained[1].value & SENSITIVE_MASK)
                 if settings['kick_bots'] and action == 'bot_add' and target:
                     result['bot_kicked'] = await self.effect(guild, actor, number, 'kick', target)
@@ -150,10 +154,24 @@ class AntiNukeService:
                     await self.failure(guild, settings, 'Lockdown compartilhado', error)
             complete = bool((result.get('powers_removed') or result.get('banned')) and not result.get('error') and not result.get('lockdown_error'))
             await self.repo.finish(number, 'contained' if complete else 'partial', result)
+            measures = []
+            report = result.get('containment', {})
+            for key, label in [('removed_roles', 'Cargos retirados'), ('neutralized_roles', 'Cargos de bot neutralizados'),
+                               ('blocked_roles', 'Cargos que não puderam ser alterados')]:
+                if report.get(key):
+                    measures.append(f'{label}: ' + ', '.join(f'<@&{value}>' for value in report[key]))
+            if result.get('powers_removed'):
+                measures.append('Autor sem permissões perigosas após a verificação.')
+            if result.get('bot_kicked'):
+                measures.append('Bot não autorizado expulso.')
+            if result.get('banned'):
+                measures.append('Autor banido.')
+            if result.get('error'):
+                measures.append('Contenção incompleta; confira a hierarquia e as permissões do bot.')
             await self.notify(guild, settings, 'AntiNuke • resultado da contenção',
-                f'Incidente #{number} • autor `{actor}` • ações: {", ".join(decision.actions)}.',
+                f'Incidente #{number} • autor <@{actor}> (`{actor}`) • ações: {", ".join(LABELS.get(value, value) for value in decision.actions)}.',
                 fields=[('Quantidade detectada',str(decision.count),True),('Alvos afetados',', '.join(map(str,decision.targets))[:1000] or 'Servidor',False),
-                        ('Resultado verificado', str(result), False),
+                        ('Medidas verificadas', '\n'.join(measures) or 'Nenhuma medida confirmada; revisão necessária.', False),
                         ('Emergência do servidor','Acionada por ataque em massa' if result.get('lockdown') else 'Falha ao aplicar; revisão necessária' if result.get('lockdown_error') else 'Desativada na configuração' if not settings['lockdown'] else 'Não acionada: contenção individual',False),
                         ('Estado','Contido' if complete else 'Parcial: revisão necessária',False)])
 

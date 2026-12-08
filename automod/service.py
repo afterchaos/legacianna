@@ -323,23 +323,34 @@ class AutomodService:
                 ids = containment[key]
                 description += f'\n{label} ({len(ids)}): ' + (', '.join(f'`{role_id}`' for role_id in ids[:12]) or 'nenhum')
             punishment_fields.append(('Contenção por spam', description[:1024], False))
+        has_containment = containment and (containment.get('removed') or containment.get('blocked')
+            or containment.get('failed') or containment['status'] in {'partial', 'error', 'audit_failed'})
+        punished = action != 'observed' and (action.startswith('timeout') or has_containment)
+        same_destination = False
+        if punished:
+            messages_channel = await self._log_channel(message, settings, 'mensagens')
+            punishment_channel = await self._log_channel(message, settings, 'punicoes')
+            same_destination = (messages_channel is not None and punishment_channel is not None
+                                and messages_channel.id == punishment_channel.id)
+        if same_destination:
+            fields.extend(punishment_fields[4:])
         await self._send_log_category(message, settings, number, 'mensagens',
             embed('AutoMod • mensagem' + priority, finding.reason, fields=fields,
                   critical=finding.severity == 'critical', warning=True))
-        has_containment = containment and (containment.get('removed') or containment.get('blocked')
-            or containment.get('failed') or containment['status'] in {'partial', 'error', 'audit_failed'})
-        if action != 'observed' and (action.startswith('timeout') or has_containment):
+        if punished and not same_destination:
             await self._send_log_category(message, settings, number, 'punicoes',
                 embed('AutoMod • punição', f'Ocorrência #{number} • {ACTIONS[action]}',
                       fields=punishment_fields, warning=True))
 
-    async def _send_log_category(self, message, settings, number, category, card):
-        channel = None
+    async def _log_channel(self, message, settings, category):
         for channel_id, _ in await destinations(self.bot, message.guild.id, category, settings['log_channel_id']):
             candidate = message.guild.get_channel(channel_id) if channel_id else None
             if private_log_channel(message.guild, candidate):
-                channel = candidate
-                break
+                return candidate
+        return None
+
+    async def _send_log_category(self, message, settings, number, category, card):
+        channel = await self._log_channel(message, settings, category)
         if channel is None:
             log.warning('automod_log_unavailable guild=%s incident=%s category=%s', message.guild.id, number, category)
             return

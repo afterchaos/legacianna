@@ -61,6 +61,75 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             self.channels[number].send.assert_awaited_once()
         self.channels[70].send.assert_not_awaited()
 
+    async def test_unrelated_reserved_general_is_not_used(self):
+        remember_routes(self.bot, 10, {'mensagens': 70})
+        audit = Audit(self.bot)
+        audit.notify(10, 70, 'Proteção administrativa • resultado da contenção', 'Incidente #1')
+        await self.deliver(audit)
+        self.channels[70].send.assert_not_awaited()
+
+    async def test_explicit_shared_mapping_is_respected(self):
+        remember_routes(self.bot, 10, {'mensagens': 70, 'antinuke': 70})
+        audit = Audit(self.bot)
+        audit.notify(10, 70, 'Proteção administrativa • resultado da contenção', 'Incidente #1')
+        await self.deliver(audit)
+        self.channels[70].send.assert_awaited_once()
+
+    async def test_public_general_is_never_used_for_security_details(self):
+        remember_routes(self.bot, 10, {})
+        self.channels[70].permissions_for = lambda role: discord.Permissions.all()
+        audit = Audit(self.bot)
+        audit.notify(10, 70, 'Cargo alterado', 'Dados privados')
+        await self.deliver(audit)
+        self.channels[70].send.assert_not_awaited()
+
+    async def test_single_group_event_keeps_title_description_and_fields(self):
+        audit = Audit(self.bot)
+        audit.notify(10, 70, 'Cargo alterado', 'Cargo da pessoa 123 removido.',
+                     group_key='one', fields=[('Resultado', 'Cargo removido', False)])
+        group = next(iter(audit.groups.values()))
+        group.next_update = 0
+        await self.deliver(audit)
+        card = self.channels[70].send.await_args.kwargs['embed']
+        self.assertEqual(card.title, 'Cargo alterado')
+        self.assertEqual(card.description, 'Cargo da pessoa 123 removido.')
+        self.assertEqual(card.fields[0].name, 'Resultado')
+
+    async def test_same_operation_retry_is_deduplicated_but_distinct_incidents_remain(self):
+        from protection.common.coordination import coordinator
+        audit = Audit(self.bot)
+        async with coordinator(self.bot).actor(10, 2):
+            for details in ('Incidente #1', 'Incidente #1', 'Incidente #2'):
+                audit.notify(10, 70, 'Cargo alterado', details)
+        group = next(iter(audit.groups.values()))
+        self.assertEqual(group.count, 2)
+        self.assertIn('Incidente #1', group.card().description)
+        self.assertIn('Incidente #2', group.card().description)
+
+    async def test_automod_shared_destination_sends_one_complete_report(self):
+        from automod.service import AutomodService
+        from automod.rules import Finding
+        remember_routes(self.bot, 10, {'mensagens': 101, 'punicoes': 101})
+        message = NS(guild=self.guild, author=NS(id=2), channel=NS(id=30), content='Flood')
+        await AutomodService(self.bot, NS()).send_log(message, {'log_channel_id': 70},
+            Finding('spam', 'light', 'Flood de mensagens'), 1, 'timeout', True)
+        self.channels[101].send.assert_awaited_once()
+        card = self.channels[101].send.await_args.kwargs['embed']
+        self.assertTrue(any(field.name == 'Mensagem excluída' for field in card.fields))
+        self.assertTrue(any(field.name == 'Medida' for field in card.fields))
+
+    async def test_antiraid_description_does_not_override_category_or_repeat(self):
+        from antiraid.service import AntiRaidService
+        audit = Audit(self.bot)
+        self.bot.get_cog = lambda name: NS(audit=audit)
+        service = AntiRaidService(self.bot, NS())
+        await service.notify(self.guild, {'log_channel_id': 70}, 'AntiRaid • incidente encerrado',
+                             'As quarentenas pendentes permanecem para revisão.')
+        item = audit.queue.get_nowait()
+        self.assertEqual(item[-1], 'antiraid')
+        self.assertIsNone(item[-2])
+        audit.queue.task_done()
+
     async def test_unconfigured_category_uses_existing_general_channel(self):
         remember_routes(self.bot, 10, {'antiraid': 101})
         audit = Audit(self.bot)
@@ -151,6 +220,18 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         result=await fixture.service.containment.apply(fixture.member,settings,{'incident_id':1})
         self.assertIsNotNone(result)
         fixture.audit.notify.assert_not_called()
+
+    async def test_administrative_executor_keeps_journal_without_second_report(self):
+        import test_antiraid as base
+        fixture = base.ServiceTests()
+        await fixture.asyncSetUp()
+        fixture.legitimate.permissions = discord.Permissions(administrator=True)
+        state = {'incident_id': 'antinuke-1'}
+        await fixture.service.containment.apply(fixture.member,
+            {**fixture.repo.config, 'timeout_attackers': False, 'notify_containment': False}, state)
+        fixture.member.remove_roles.assert_awaited_once()
+        fixture.audit.notify.assert_not_called()
+        self.assertTrue(state['containment_report']['removed_roles'])
 
     async def test_executor_marks_real_power_removal_as_punishment(self):
         import test_antiraid as base

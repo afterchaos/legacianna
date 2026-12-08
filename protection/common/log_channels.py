@@ -47,8 +47,8 @@ def category_for(title):
     if any(word in text for word in ('reconstr', 'recuperacao', 'template', 'backup', 'restauracao')):
         return 'recuperacao'
     if 'antinuke' in text or 'protecao administrativa' in text:
-        return 'sistema' if any(word in text for word in ('configuracao', 'autorizacao', 'confianca')) else 'antinuke'
-    if any(word in text for word in ('quarentena', 'liberacao', 'cargos de poder nao devolvidos')):
+        return 'sistema' if any(word in text for word in ('configuracao', 'autorizacao', 'confianca', 'revisao necessaria', 'falha', 'fila')) else 'antinuke'
+    if any(word in text for word in ('quarentena', 'liberacao', 'cargos de poder nao devolvidos', 'alteracoes preservadas')):
         return 'quarentena'
     if any(word in text for word in ('falha', 'saturad', 'fila', 'revisao necessaria', 'configuracao')):
         return 'sistema'
@@ -105,6 +105,9 @@ async def destinations(bot, guild_id, category, fallback):
         if number and number not in seen:
             candidates.append((number, True))
             seen.add(number)
-    if fallback not in seen:
+    # A module's old general channel may now be reserved for filters or another
+    # category. Do not silently deliver unrelated security reports there.
+    reserved = fallback in routes.values() and fallback not in seen
+    if fallback not in seen and not reserved:
         candidates.append((fallback, False))
-    return candidates or [(fallback, False)]
+    return candidates or [(None, False)]

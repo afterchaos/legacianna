@@ -321,7 +321,9 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
             released=await self.service.unlock(source.guild)
             self.overflow.pop(source.guild.id,None)
             await self.repo.db.execute("UPDATE antinuke_incidents SET status='reviewed',updated_at=now() WHERE guild_id=$1 AND status IN ('open','contained','partial')",source.guild.id)
-            await self.service.notify(source.guild,{},'AntiNuke • revisão concluída',f'Administrador `{source.user.id}` • lockdown liberado: {released}.')
+            await self.service.notify(source.guild,{},'AntiNuke • revisão concluída',
+                f'Administrador <@{source.user.id}> • ' + ('Emergência encerrada.' if released else
+                'Revisão registrada; nenhum lockdown foi encerrado. Confira o estado em /seguranca emergencia.'))
             await respond(source,'Revisão AntiNuke registrada.'+(' Lockdown restaurado.' if released else ' Nenhum lockdown de outro módulo foi encerrado; confira /seguranca emergencia.'))
         await interaction.followup.send('Confirmar revisão da contenção? Os poderes removidos do invasor permanecem removidos. '
             'Lockdowns de outros módulos serão preservados.',view=Confirm(self,interaction.user.id,apply),ephemeral=True)

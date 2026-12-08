@@ -328,7 +328,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.target.remove_roles.assert_not_awaited()
 
     async def test_containment_log_lists_removed_and_blocked_roles(self):
-        channel = NS(send=AsyncMock())
+        channel = NS(id=7, send=AsyncMock())
         self.guild.get_channel = Mock(return_value=channel)
         with patch('automod.service.private_log_channel', return_value=True):
             await AutomodService.send_log(self.service, self.message(text='spam'),
@@ -610,7 +610,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_logs_never_include_credentials(self):
         from automod.service import AutomodService
         from unittest.mock import patch
-        channel = NS(send=AsyncMock())
+        channel = NS(id=7, send=AsyncMock())
         self.guild.get_channel = Mock(return_value=channel)
         message = self.message(text='senha=fake-private-value')
         settings = {**self.repo.config, 'log_channel_id': 7}

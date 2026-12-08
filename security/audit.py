@@ -31,12 +31,16 @@ class AlertGroup:
     message: discord.Message | None = None
     actions: dict[str, int] = field(default_factory=dict)
     fields: dict[str, list[str]] = field(default_factory=dict)
+    details: dict[str, list[str]] = field(default_factory=dict)
 
-    def add(self, action: str, critical: bool, fields: list[tuple[str, str, bool]] | None) -> None:
+    def add(self, action: str, critical: bool, fields: list[tuple[str, str, bool]] | None, details: str = '') -> None:
         self.count += 1
         self.critical |= critical
         if action in self.actions or len(self.actions) < 8:
             self.actions[action] = self.actions.get(action, 0) + 1
+            values = self.details.setdefault(action, [])
+            if details and details not in values and len(values) < 5:
+                values.append(details)
         for name, value, _ in fields or []:
             # Each field is a bounded set of values, not an unbounded event backlog.
             if name not in self.fields and len(self.fields) >= 10:
@@ -46,11 +50,16 @@ class AlertGroup:
                 values.append(value)
 
     def card(self) -> discord.Embed:
+        if self.count == 1:
+            title = next(iter(self.actions))
+            return embed(title, '\n'.join(self.details.get(title, [])), critical=self.critical,
+                         fields=[(name, '\n\n'.join(values), False) for name, values in self.fields.items()])
         fields = [('Eventos reunidos', str(self.count), True),
                   ('Resumo', '\n'.join(f'{name} · {count}' for name, count in self.actions.items()), False)]
         fields.extend((name, '\n\n'.join(values)[:1024], False) for name, values in self.fields.items())
         return embed('Segurança • resumo de alterações',
-                     'Alterações próximas foram reunidas neste aviso. Os detalhes de cada evento estão em `/seguranca historico`.',
+                     '\n\n'.join(f'{name}: ' + '\n'.join(values) for name, values in self.details.items())[:3500]
+                     or 'Detalhes em `/seguranca historico`.',
                      critical=self.critical, fields=fields,
                      footer='Cidade Legacy • Aviso atualizado durante a sequência de alterações')
 
@@ -79,6 +88,7 @@ class Audit:
         self.bot = bot
         self.queue: asyncio.Queue = asyncio.Queue(maxsize=128)
         self.groups: OrderedDict[tuple[int, int, str], AlertGroup] = OrderedDict()
+        self.recent: OrderedDict[tuple, float] = OrderedDict()
 
     def enqueue_group(self, group: AlertGroup) -> None:
         if group.queued:
@@ -97,6 +107,17 @@ class Audit:
         category = category or category_for(action)
         if correlation.get():
             group_key = 'containment:' + correlation.get()
+        # Suppress delivery retries only inside the same identified operation.
+        # The incident/audit identifier in details keeps independent events distinct.
+        if correlation.get():
+            signature = (guild_id, category, group_key, action, details, critical, repr(fields))
+            now = time.monotonic()
+            if now - self.recent.get(signature, -100) < ALERT_WINDOW:
+                return
+            self.recent[signature] = now
+            self.recent.move_to_end(signature)
+            while len(self.recent) > 2048:
+                self.recent.popitem(last=False)
         if group_key:
             observed = (observed_at or discord.utils.utcnow()).timestamp()
             key = (guild_id, channel_id, category + ':' + group_key)
@@ -108,7 +129,7 @@ class Audit:
                 self.groups[key] = group
                 log.warning('security_alert_group_opened guild=%s key=%s', guild_id, group_key)
             group.last_observed = max(group.last_observed, observed)
-            group.add(action, critical, fields)
+            group.add(action, critical, fields, details)
             self.groups.move_to_end(key)
             while len(self.groups) > MAX_ALERT_GROUPS:
                 self.groups.popitem(last=False)
@@ -140,11 +161,10 @@ class Audit:
                 from protection.common.log_channels import destinations, private_log_channel
                 category = group.category if group else category
                 guild = self.bot.get_guild(guild_id)
-                channel, invalid = None, False
+                channel = None
                 for candidate, dedicated in await destinations(self.bot, guild_id, category, channel_id):
                     selected = guild.get_channel(candidate) if guild and candidate else None
-                    if (dedicated or invalid) and not private_log_channel(guild, selected):
-                        invalid = True
+                    if selected is None or not private_log_channel(guild, selected):
                         log.error('security_log_channel_invalid guild=%s category=%s', guild_id, category)
                         continue
                     if selected:

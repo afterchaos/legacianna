@@ -75,7 +75,7 @@ class LogChannelsPanel(OwnedView):
                     channel=f'<#{alternative}> (alternativa configurada)'
             marker = ' • alteração pendente' if key in self.changes else ''
             lines.append(f'**{label}:** {channel}{marker}')
-        lines.append('Sem destino próprio, administração e punições priorizam canais relacionados antes do geral. Mensagens usam seu destino de filtros. Canais de verificação não podem receber logs.')
+        lines.append('Sem destino próprio, administração e punições priorizam canais relacionados antes do geral. O geral não é usado se estiver reservado a outra categoria. Sem canal válido, consulte o histórico. Canais de verificação não podem receber logs.')
         return '\n'.join(lines)
 
     @discord.ui.button(label='Salvar canais de logs', style=discord.ButtonStyle.success, row=2)
