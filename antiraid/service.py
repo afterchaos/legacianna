@@ -11,7 +11,7 @@ from protection.common.containment import AttackerContainment
 from antiraid.rules import Detector, LEVELS, server_attack
 from automod.rules import DEFAULTS as SPAM_DEFAULTS, MentionTracker, SpamTracker, link_targets
 from automod.media import rich_message_text
-from security.policy import SecurityError, is_security_owner
+from security.policy import SecurityError, is_security_owner, is_own_action
 from antiraid.repository import decoded
 from protection.common.runtime import cleaner_for, accepts_automod
 
@@ -35,7 +35,7 @@ class AntiRaidService(EmergencyService, QuarantineService):
         self.recovery = None
 
     def fast_mentions(self, message):
-        if is_security_owner(message.guild, message.author.id):
+        if is_own_action(self.bot, message.author.id) or is_security_owner(message.guild, message.author.id):
             return
         settings = self.configs.get(message.guild.id)
         if not settings or not settings['enabled'] or settings['observe'] or not settings['restrict_mentions']:
@@ -135,7 +135,7 @@ class AntiRaidService(EmergencyService, QuarantineService):
     async def event(self, item, kind, *, observed=None):
         guild = item.guild
         actor_id = item.id if kind == 'join' else item.author.id
-        if is_security_owner(guild, actor_id):
+        if is_own_action(self.bot, actor_id) or is_security_owner(guild, actor_id):
             return
         async with self.locks[guild.id % len(self.locks)]:
             settings = await self.repo.settings(guild.id)
@@ -195,7 +195,7 @@ class AntiRaidService(EmergencyService, QuarantineService):
 
     async def emergency_report(self, event):
         guild = event.guild
-        if is_security_owner(guild, event.actor_id):
+        if is_own_action(self.bot, event.actor_id) or is_security_owner(guild, event.actor_id):
             return
         async with self.locks[guild.id % len(self.locks)]:
             async with self.repo.guard(guild.id):
@@ -228,7 +228,7 @@ class AntiRaidService(EmergencyService, QuarantineService):
             await self.failure(message.guild, settings, 'Bloqueio de mensagem abusiva', error)
 
     async def enforce_message(self, message, settings):
-        if is_security_owner(message.guild, message.author.id):
+        if is_own_action(self.bot, message.author.id) or is_security_owner(message.guild, message.author.id):
             return
         automod = self.bot.get_cog('Automod')
         if automod and automod.ready and accepts_automod(message):

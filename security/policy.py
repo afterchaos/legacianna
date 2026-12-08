@@ -13,6 +13,11 @@ class SecurityError(Exception):
     """Safe message that can be shown to a Discord user."""
 
 
+def is_own_action(bot, actor_id: int | None) -> bool:
+    """Ignore only a positively identified executor matching this bot."""
+    return type(actor_id) is int and actor_id == getattr(getattr(bot, 'user', None), 'id', None)
+
+
 def snowflake(value: int) -> int:
     if type(value) is not int or not 0 < value < 2**63:
         raise SecurityError('ID inválido.')

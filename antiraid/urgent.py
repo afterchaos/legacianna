@@ -12,7 +12,7 @@ from antiraid.rules import DEFAULTS, Evidence
 from automod.rules import broadcasts, link_targets
 from automod.media import rich_message_text
 from protection.common.runtime import cleaner_for
-from security.policy import is_security_owner
+from security.policy import is_security_owner, is_own_action
 
 
 class UrgentProtection:
@@ -61,7 +61,7 @@ class UrgentProtection:
         if entry.action not in actions:
             return
         actor = getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)
-        if is_security_owner(entry.guild, actor):
+        if is_own_action(self.cog.bot, actor) or is_security_owner(entry.guild, actor):
             return
         target = getattr(getattr(entry, 'target', None), 'id', None)
         age = (discord.utils.utcnow() - entry.created_at).total_seconds()
@@ -85,7 +85,7 @@ class UrgentProtection:
             self.submit(entry.guild, actor, 'audit', kind, count, entry.id)
 
     def message(self, message):
-        if is_security_owner(message.guild, message.author.id):
+        if is_own_action(self.cog.bot, message.author.id) or is_security_owner(message.guild, message.author.id):
             return
         config = self.service.configs.get(message.guild.id)
         if config is not None and not config['enabled']:
@@ -124,7 +124,7 @@ class UrgentProtection:
                     cleaner.submit(channel, message_id)
 
     async def process(self, job):
-        if is_security_owner(job.guild, job.actor_id):
+        if is_own_action(self.cog.bot, job.actor_id) or is_security_owner(job.guild, job.actor_id):
             return
         settings = await self.service.repo.settings(job.guild.id)
         if not settings['enabled']:

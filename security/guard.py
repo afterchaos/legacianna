@@ -9,7 +9,7 @@ import time
 
 import discord
 
-from security.policy import SecurityError, SENSITIVE_MASK, sensitive, is_security_owner
+from security.policy import SecurityError, SENSITIVE_MASK, sensitive, is_security_owner, is_own_action
 from security.presentation import operation_fields, reference, result_label, ACTIONS
 
 log = logging.getLogger('legacianna.security.guard')
@@ -188,7 +188,10 @@ class RoleGuard:
         cached = self.position_cache.get(guild.id)
         moves = [item for item in cached[1] if getattr(item.before, 'position', None) is not None and
                  getattr(item.after, 'position', None) is not None and item.before.position != item.after.position] if cached else []
-        if moves and all(is_security_owner(guild, getattr(getattr(item, 'user', None), 'id', None)) for item in moves):
+        if moves and all(
+                is_own_action(self.service.bot, getattr(item, 'user_id', None) or getattr(getattr(item, 'user', None), 'id', None))
+                or is_security_owner(guild, getattr(item, 'user_id', None) or getattr(getattr(item, 'user', None), 'id', None))
+                for item in moves):
             return
         async with self.repo.transaction(guild.id) as c:
             settings = await self.repo.settings(c, guild.id)
@@ -320,7 +323,7 @@ class RoleGuard:
         entry = audit_entry if audit_checked else await match_structure_audit(guild, action, target_id, before, after, observed,
             **({'delays': (0, 0.25, 0.55, 1.6, 3.2)} if admin_added and settings.get('block_admin_activation', False) else {}))
         actor_id = (getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)) if entry else None
-        if is_security_owner(guild, actor_id):
+        if is_own_action(self.service.bot, actor_id) or is_security_owner(guild, actor_id):
             return
         event_key = ('structural', guild.id, action, target_id, entry.id, after.get('target_id')) if entry else None
         if event_key and event_key in self.seen:
