@@ -96,6 +96,62 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         self.member.edit.assert_awaited_once_with(nick='Membro 2', reason='Legacy Security • perfil #7')
         self.member.send.assert_awaited_once()
 
+    async def test_automatic_update_fetches_and_moderates_current_profile(self):
+        self.member.nick = 'vendo conta hackeada'
+        cog = Profile(self.bot)
+        cog.ready = True
+        cog.repo, cog.service = self.repo, self.service
+        await cog.on_member_update(self.member_named(2, 'player', nick='old'), self.member)
+        task = asyncio.create_task(cog.worker())
+        await cog.queue.join()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.member.edit.assert_awaited_once()
+        self.service.send_log.assert_awaited_once()
+
+    async def test_three_flagged_fields_create_one_report_and_one_notification(self):
+        self.member.name = self.member.global_name = self.member.nick = 'vendo conta hackeada'
+        await self.service.scan(self.member, manual=True)
+        self.assertEqual(self.repo.claim.await_count, 3)
+        self.service.send_log.assert_awaited_once()
+        self.assertEqual(len(self.service.send_log.await_args.kwargs['related']), 2)
+        self.member.edit.assert_awaited_once()
+        self.member.send.assert_awaited_once()
+
+    async def test_grouped_report_lists_all_flagged_fields_in_one_embed(self):
+        self.settings.update(observe=True, log_channel_id=55)
+        self.member.name = self.member.global_name = self.member.nick = 'vendo conta hackeada'
+        self.service.send_log = ProfileService.send_log.__get__(self.service)
+        channel = NS(send=AsyncMock())
+        self.guild.get_channel.return_value = channel
+        with patch('security.profiles.private_log_channel', return_value=True):
+            await self.service.scan(self.member, manual=True)
+        channel.send.assert_awaited_once()
+        card = channel.send.await_args.kwargs['embed']
+        fields = {field.name: field.value for field in card.fields}
+        for label in ('Nome de usuário', 'Nome de exibição', 'Apelido'):
+            self.assertIn(label, fields['Resultados da análise'])
+        self.assertNotIn(self.member.name, str(card.to_dict()))
+
+    async def test_bot_nickname_change_does_not_report_unchanged_global_names_again(self):
+        self.member.name = self.member.global_name = self.member.nick = 'vendo conta hackeada'
+        seen = set()
+        async def claim(member, field, fingerprint, result, observed):
+            key = (field, fingerprint)
+            if key in seen:
+                return None
+            seen.add(key)
+            return len(seen)
+        async def rename(**kwargs):
+            self.member.nick = kwargs['nick']
+        self.repo.claim.side_effect = claim
+        self.member.edit.side_effect = rename
+        await self.service.scan(self.member)
+        await self.service.scan(self.member)
+        self.service.send_log.assert_awaited_once()
+        self.member.send.assert_awaited_once()
+        self.assertEqual(len(seen), 3)
+
     async def test_owner_immunity_is_preserved(self):
         self.guild.owner_id = self.member.id
         self.member.nick = 'vendo conta discord'
@@ -262,8 +318,11 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
 class ProfileCogTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.member = NS(id=2, bot=False, guild=NS(id=10))
+        self.member.roles = []
         self.member.guild.get_member = Mock(return_value=self.member)
+        self.member.guild.fetch_member = AsyncMock(return_value=self.member)
         self.cog = Profile(NS(guilds=[self.member.guild]))
+        self.cog.repo.settings = AsyncMock(return_value={'enabled': True})
         self.cog.ready = True
 
     async def test_join_and_edits_coalesce_to_one_pending_job(self):
@@ -291,14 +350,40 @@ class ProfileCogTests(unittest.IsolatedAsyncioTestCase):
         with patch('cogs.profile.respond', AsyncMock()), patch('config.SECURITY_OWNER_IDS', []):
             self.assertFalse(await authorize(self.cog, interaction))
 
-    async def test_worker_resolves_latest_cached_member(self):
+    async def test_worker_fetches_current_member_instead_of_using_stale_cache(self):
         self.cog.service.scan = AsyncMock()
+        fresh = NS(id=2, global_name='changed')
+        self.member.guild.fetch_member.return_value = fresh
         self.cog.enqueue(self.member)
         task = asyncio.create_task(self.cog.worker())
         await self.cog.queue.join()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        self.cog.service.scan.assert_awaited_once_with(self.member)
+        self.cog.service.scan.assert_awaited_once_with(fresh)
+
+    async def test_global_name_in_member_event_is_also_monitored(self):
+        self.member.global_name = 'vendo conta hackeada'
+        await self.cog.on_member_update(NS(global_name='old'), self.member)
+        self.assertEqual(self.cog.queue.qsize(), 1)
+
+    async def test_message_fallback_checks_profile_once_then_on_metadata_change(self):
+        message = NS(guild=self.member.guild, author=self.member, webhook_id=None)
+        await self.cog.on_message(message)
+        self.cog.pending.clear()
+        await self.cog.on_message(message)
+        self.assertEqual(self.cog.queue.qsize(), 1)
+        self.member.global_name = 'vendo conta hackeada'
+        await self.cog.on_message(message)
+        self.assertEqual(self.cog.queue.qsize(), 2)
+
+    async def test_disabled_module_does_not_fetch_members(self):
+        self.cog.repo.settings.return_value = {'enabled': False}
+        self.cog.enqueue(self.member)
+        task = asyncio.create_task(self.cog.worker())
+        await self.cog.queue.join()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.member.guild.fetch_member.assert_not_awaited()
 
 
 class ValidationTests(unittest.TestCase):

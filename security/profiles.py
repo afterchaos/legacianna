@@ -218,8 +218,10 @@ class ProfileService:
                 while len(self.checked) > 1000:
                     self.checked.popitem(last=False)
             notified = False
+            reports = []
             for field, result in findings:
-                fingerprint = hashlib.sha256((signature + field + json.dumps(asdict(result), sort_keys=True)).encode()).hexdigest()
+                value = names[field] if field in names else str(assets.get(field))
+                fingerprint = hashlib.sha256(json.dumps([settings, text_settings, field, value, asdict(result)], sort_keys=True).encode()).hexdigest()
                 observed = settings['observe'] or is_security_owner(member.guild, member.id)
                 number = await self.repo.claim(member, field, fingerprint, result, observed)
                 if number is None:
@@ -229,7 +231,7 @@ class ProfileService:
                     target = await member.guild.fetch_member(member.id)
                 except discord.HTTPException:
                     await self.repo.finish(number, 'member_unavailable', False, observed)
-                    await self.send_log(member, current, number, field, result, 'member_unavailable', False)
+                    reports.append((number, field, result, 'member_unavailable', False))
                     continue
                 observed = observed or not current['enabled'] or current['observe'] or excluded(target, current) or is_security_owner(member.guild, target.id)
                 stale = field in names and names[field] != (getattr(target, field, None) or '')
@@ -244,7 +246,7 @@ class ProfileService:
                         stale = str(getattr(target, field, None)) != str(assets[field])
                 if stale:
                     await self.repo.finish(number, 'superseded', False, observed)
-                    await self.send_log(member, current, number, field, result, 'superseded', False)
+                    reports.append((number, field, result, 'superseded', False))
                     continue
                 action = 'observed' if observed else 'review'
                 if not observed:
@@ -269,22 +271,33 @@ class ProfileService:
                         except discord.HTTPException:
                             pass
                 await self.repo.finish(number, action, notified, observed)
-                await self.send_log(member, current, number, field, result, action, notified)
+                reports.append((number, field, result, action, notified))
+            if reports:
+                primary = max(reports, key=lambda row: {'light': 0, 'severe': 1, 'critical': 2}[row[2].severity])
+                await self.send_log(member, current, *primary, related=[row for row in reports if row is not primary])
             summary = 'Casos encaminhados conforme o modo configurado.' if findings else 'Sem alerta nos filtros consultados; isso não comprova segurança integral.'
             return f'Verificação concluída: {len(findings)} achado(s). ' + (warning or summary)
 
-    async def send_log(self, member, settings, number, field, result, action, notified):
+    async def send_log(self, member, settings, number, field, result, action, notified, *, related=None):
         channel = member.guild.get_channel(settings['log_channel_id']) if settings['log_channel_id'] else None
         if not private_log_channel(member.guild, channel):
             log.warning('profile_log_unavailable guild=%s incident=%s', member.guild.id, number)
             return
-        try:
-            await channel.send(embed=embed('Perfis • ocorrência', result.reason, critical=result.severity == 'critical', fields=[
+        fields = [
                 ('Ocorrência', str(number), True), ('Usuário', f'<@{member.id}> • `{member.id}`', False),
                 ('Campo', FIELDS[field], True), ('Categoria', CATEGORIES.get(result.category, 'Possível imitação da administração'), True),
                 ('Gravidade', SEVERITIES[result.severity], True),
                 ('Pontuação', str(result.score) if result.score is not None else 'Indisponível', True),
                 ('Medida', ACTIONS[action], False), ('Usuário notificado', 'Sim' if notified else 'Não', True),
-                ('Modelo', result.model[:100], True)]), allowed_mentions=discord.AllowedMentions.none())
+                ('Modelo', result.model[:100], True)]
+        if related:
+            rows = [(number, field, result, action, notified), *related]
+            fields.append(('Resultados da análise', '\n'.join(
+                f'#{item_id} • {FIELDS[item_field]} • {CATEGORIES.get(item_result.category, "Possível imitação")} • {ACTIONS[item_action]}'
+                for item_id, item_field, item_result, item_action, _ in rows), False))
+        try:
+            await channel.send(embed=embed('Perfis • análise do usuário' if related else 'Perfis • ocorrência',
+                'Os campos sinalizados foram agrupados nesta análise.' if related else result.reason,
+                critical=result.severity == 'critical', fields=fields), allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
             log.warning('profile_log_failed guild=%s incident=%s', member.guild.id, number)

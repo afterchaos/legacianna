@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from collections import OrderedDict
 from time import monotonic
 
 import discord
@@ -85,6 +86,7 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
         self.pending = set()
         self.task = None
         self.next_notice = 0
+        self.message_profiles = OrderedDict()
 
     async def cog_load(self):
         try:
@@ -110,27 +112,32 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
 
     def enqueue(self, member):
         if not self.ready or member.bot:
-            return
+            return False
         key = (member.guild.id, member.id)
         if key in self.pending:
-            return
+            return True
         try:
             self.queue.put_nowait((member.guild, member.id))
             self.pending.add(key)
+            return True
         except asyncio.QueueFull:
             if monotonic() >= self.next_notice:
                 self.next_notice = monotonic() + 30
                 log.warning('profile_queue_full guild=%s review_required=true', member.guild.id)
+            return False
 
     async def worker(self):
         while True:
             guild, user_id = await self.queue.get()
             self.pending.discard((guild.id, user_id))
             try:
-                member = guild.get_member(user_id)
-                if member:
-                    async with asyncio.timeout(90):
+                async with asyncio.timeout(90):
+                    settings = await self.repo.settings(guild.id)
+                    if settings['enabled']:
+                        member = await guild.fetch_member(user_id)
                         await self.service.scan(member)
+            except discord.NotFound:
+                pass
             except Exception as error:
                 log.warning('profile_scan_failed guild=%s user=%s type=%s', guild.id, user_id, type(error).__name__)
             finally:
@@ -143,7 +150,7 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
     @commands.Cog.listener()
     async def on_member_update(self, before, after):
         if any(getattr(before, field, None) != getattr(after, field, None) for field in
-                ('nick', 'guild_avatar', 'guild_banner', 'roles')):
+                ('name', 'global_name', 'nick', 'avatar', 'banner', 'guild_avatar', 'guild_banner', 'roles')):
             self.enqueue(after)
 
     @commands.Cog.listener()
@@ -155,6 +162,24 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
                 member = guild.get_member(after.id)
                 if member:
                     self.enqueue(member)
+
+    @commands.Cog.listener()
+    async def on_message(self, message):
+        member = message.author
+        if (not self.ready or not message.guild or member.bot or getattr(message, 'webhook_id', None) or
+                getattr(getattr(member, 'guild', None), 'id', None) != message.guild.id):
+            return
+        key = (message.guild.id, member.id)
+        signature = tuple(str(getattr(member, field, None)) for field in
+            ('name', 'global_name', 'nick', 'avatar', 'guild_avatar', 'guild_banner')) + tuple(role.id for role in member.roles)
+        cached = self.message_profiles.get(key)
+        if cached and cached[1] == signature and monotonic() - cached[0] < 300:
+            return
+        if self.enqueue(member):
+            self.message_profiles[key] = (monotonic(), signature)
+            self.message_profiles.move_to_end(key)
+            while len(self.message_profiles) > 1000:
+                self.message_profiles.popitem(last=False)
 
     async def panel(self, interaction, section):
         await acknowledge(interaction)
