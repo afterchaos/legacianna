@@ -183,11 +183,15 @@ class MediaService(AutomodService):
                 log.warning('media_marker_failed guild=%s message=%s incident=%s', message.guild.id, message.id, number)
         _, result, kind, digest = self.log_details
         name = discord.utils.escape_markdown(discord.utils.escape_mentions(str(message.author)))[:120]
+        message_reference = str(message.id)
+        if not deleted and result.category != 'child_safety':
+            jump_url = f'https://discord.com/channels/{message.guild.id}/{message.channel.id}/{message.id}'
+            message_reference += f'\n[Ir para a mensagem]({jump_url})'
         card = embed('Mídias • revisão prioritária' if result.severity == 'critical' else 'Mídias • ocorrência',
             result.reason, critical=result.severity == 'critical', fields=[
                 ('Ocorrência', str(number), True), ('Enviado por', f'<@{message.author.id}> • {name}\nID: `{message.author.id}`', False),
                 ('Canal', f'<#{message.channel.id}>\nID: `{message.channel.id}`', True),
-                ('Mensagem', str(message.id), True), ('Tipo / categoria', f'{kind} / {result.category}', True),
+                ('Mensagem', message_reference, True), ('Tipo / categoria', f'{kind} / {result.category}', True),
                 ('Gravidade', SEVERITIES[result.severity], True), ('Pontuação', str(result.score) if result.score is not None else 'Indisponível', True),
                 ('Medida', ACTIONS[action], True), ('Exclusão concluída', 'Sim' if deleted else 'Não', True),
                 ('Revisão necessária', 'Sim' if result.review else 'Permitida pelo histórico', True),

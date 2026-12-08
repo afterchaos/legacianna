@@ -351,7 +351,7 @@ class MediaLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('ID: `2`', fields['Enviado por'])
         self.assertNotIn('@everyone', fields['Enviado por'])
         self.assertIn('<#3>', fields['Canal'])
-        self.assertEqual(fields['Mensagem'], '9')
+        self.assertEqual(fields['Mensagem'], '9\n[Ir para a mensagem](https://discord.com/channels/10/3/9)')
         self.assertNotIn(self.message.content, str(kwargs['embed'].to_dict()))
         self.assertEqual(kwargs['allowed_mentions'].to_dict(), discord.AllowedMentions.none().to_dict())
         self.message.add_reaction.assert_awaited_once_with('🔎')
@@ -361,6 +361,15 @@ class MediaLogTests(unittest.IsolatedAsyncioTestCase):
             await self.service.send_log(self.message, {'log_channel_id': 100}, None, 174, 'deleted', True)
         self.message.add_reaction.assert_not_awaited()
         self.media_channel.send.assert_awaited_once()
+        fields = {field.name: field.value for field in self.media_channel.send.await_args.kwargs['embed'].fields}
+        self.assertEqual(fields['Mensagem'], '9')
+
+    async def test_child_safety_log_does_not_link_suspected_material(self):
+        self.service.log_details = (174, Result('child_safety', 'critical'), 'image', None)
+        with patch('media_moderation.service.private_log_channel', return_value=True):
+            await self.service.send_log(self.message, {'log_channel_id': 100}, None, 174, 'observed', False)
+        fields = {field.name: field.value for field in self.media_channel.send.await_args.kwargs['embed'].fields}
+        self.assertEqual(fields['Mensagem'], '9')
 
     async def test_reaction_failure_does_not_prevent_private_log(self):
         self.message.add_reaction.side_effect = discord.Forbidden(NS(status=403, reason='Forbidden'), 'Simulated')

@@ -27,6 +27,8 @@ Os registros de mídia, incluindo alertas de fila, usam exclusivamente `log_chan
 
 Mensagens com ocorrência de mídia que não forem excluídas recebem a reação 🔎, inclusive em observação ou revisão de cobertura parcial. A marca indica que houve análise e não confirma infração. O bot precisa de Adicionar reações e Ler histórico de mensagens. Se não puder reagir, o registro privado continua sendo enviado normalmente.
 
+O campo Mensagem do log inclui **Ir para a mensagem** quando ela não foi excluída, permitindo abrir a publicação original no Discord. Não é um link direto ao arquivo. Para ocorrências de proteção de menores, somente o ID é exibido, sem link para o material suspeito.
+
 ## Comandos
 
 | Comando | Uso |
