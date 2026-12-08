@@ -16,7 +16,9 @@ from automod.rules import content_finding
 from media_moderation.service import child_suspected
 
 log = logging.getLogger('legacianna.profile')
-RUNTIME_VERSION = 'profile-auto-v3'
+RUNTIME_VERSION = 'profile-auto-v4'
+NAME_CHECK_INTERVAL = 60
+NAME_CHECK_PAGE_SIZE = 1000
 SECTIONS = {'config': [key for key in DEFAULTS if key not in ('users', 'roles')], 'exceptions': ['users', 'roles']}
 
 
@@ -89,6 +91,8 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
         self.pending = set()
         self.task = None
         self.startup_task = None
+        self.poll_task = None
+        self.name_cursors = {}
         self.next_notice = 0
         self.message_profiles = OrderedDict()
 
@@ -104,7 +108,7 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
         log.info('profile_runtime version=%s schema_ready=%s', RUNTIME_VERSION, self.ready)
 
     async def cog_unload(self):
-        tasks = [task for task in (self.startup_task, self.task) if task is not None]
+        tasks = [task for task in (self.startup_task, self.poll_task, self.task) if task is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -113,16 +117,34 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
     async def on_ready(self):
         if self.ready and self.startup_task is None:
             self.startup_task = asyncio.create_task(self.check_existing_names())
+            self.poll_task = asyncio.create_task(self.poll_names())
 
-    async def check_existing_names(self):
+    async def poll_names(self):
+        while True:
+            await asyncio.sleep(NAME_CHECK_INTERVAL)
+            await self.check_existing_names(refresh=True)
+
+    async def check_existing_names(self, *, refresh=False):
         for guild in self.bot.guilds:
             scheduled = 0
+            examined = 0
+            last_id = self.name_cursors.get(guild.id, 0)
             try:
                 settings = await self.repo.settings(guild.id)
                 if not settings['enabled']:
                     continue
                 filters = await self.service.text_repo.settings(guild.id)
-                for member in guild.members:
+                async def members():
+                    if refresh:
+                        after = discord.Object(id=last_id) if last_id else None
+                        async for member in guild.fetch_members(limit=NAME_CHECK_PAGE_SIZE, after=after):
+                            yield member
+                    else:
+                        for member in guild.members:
+                            yield member
+                async for member in members():
+                    examined += 1
+                    last_id = max(last_id, member.id)
                     if excluded(member, settings):
                         continue
                     names = [getattr(member, field, None) or '' for field in ('name', 'global_name', 'nick')]
@@ -137,9 +159,16 @@ class Profile(commands.GroupCog, group_name='profile', group_description='Modera
                                 raise
                             scheduled += 1
                     await asyncio.sleep(0)
-                log.info('profile_startup_names guild=%s members=%s scheduled=%s', guild.id, len(guild.members), scheduled)
+                if refresh:
+                    if examined == NAME_CHECK_PAGE_SIZE:
+                        self.name_cursors[guild.id] = last_id
+                    else:
+                        self.name_cursors.pop(guild.id, None)
+                log.info('%s guild=%s examined=%s scheduled=%s',
+                    'profile_name_poll' if refresh else 'profile_startup_names', guild.id, examined, scheduled)
             except Exception as error:
-                log.warning('profile_startup_failed guild=%s type=%s', guild.id, type(error).__name__)
+                log.warning('%s guild=%s type=%s', 'profile_name_poll_failed' if refresh else 'profile_startup_failed',
+                    guild.id, type(error).__name__)
 
     async def interaction_check(self, interaction):
         return await authorize(self, interaction)

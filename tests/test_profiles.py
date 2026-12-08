@@ -125,6 +125,26 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await cog.cog_unload()
 
+    async def test_periodic_check_detects_live_change_without_event_or_message(self):
+        self.bot.guilds = [self.guild]
+        self.guild.members = [self.member_named(2, 'player')]
+        self.member.global_name = 'vendo conta hackeada'
+        async def fetch_members(**kwargs):
+            yield self.member
+        self.guild.fetch_members = Mock(side_effect=fetch_members)
+        cog = Profile(self.bot)
+        cog.ready = True
+        cog.repo, cog.service = self.repo, self.service
+        cog.task = asyncio.create_task(cog.worker())
+        try:
+            await cog.check_existing_names(refresh=True)
+            await cog.queue.join()
+            self.guild.fetch_members.assert_called_once_with(limit=1000, after=None)
+            self.member.edit.assert_awaited_once()
+            self.service.send_log.assert_awaited_once()
+        finally:
+            await cog.cog_unload()
+
     async def test_three_flagged_fields_create_one_report_and_one_notification(self):
         self.member.name = self.member.global_name = self.member.nick = 'vendo conta hackeada'
         await self.service.scan(self.member, manual=True)
@@ -420,6 +440,48 @@ class ProfileCogTests(unittest.IsolatedAsyncioTestCase):
         await self.cog.startup_task
         self.cog.service.text_repo.settings.assert_not_awaited()
         self.assertTrue(self.cog.queue.empty())
+
+    async def test_periodic_query_skips_disabled_guild(self):
+        self.cog.repo.settings.return_value = {**DEFAULTS, 'enabled': False}
+        self.member.guild.fetch_members = Mock()
+        await self.cog.check_existing_names(refresh=True)
+        self.member.guild.fetch_members.assert_not_called()
+
+    async def test_periodic_queries_use_bounded_pages_and_reset_cursor_at_end(self):
+        guild = self.member.guild
+        first = NS(id=2, bot=False, roles=[], name='Jogador')
+        second = NS(id=3, bot=False, roles=[], name='Jogador')
+        third = NS(id=4, bot=False, roles=[], name='Jogador')
+        async def fetch_members(*, limit, after):
+            for member in ([first, second] if after is None else [third]):
+                yield member
+        guild.fetch_members = Mock(side_effect=fetch_members)
+        self.cog.service.text_repo.settings = AsyncMock(return_value=copy.deepcopy(TEXT_DEFAULTS))
+        with patch('cogs.profile.NAME_CHECK_PAGE_SIZE', 2):
+            await self.cog.check_existing_names(refresh=True)
+            self.assertEqual(self.cog.name_cursors[guild.id], 3)
+            await self.cog.check_existing_names(refresh=True)
+        self.assertEqual(guild.fetch_members.call_args_list[1].kwargs['after'].id, 3)
+        self.assertNotIn(guild.id, self.cog.name_cursors)
+        self.assertTrue(self.cog.queue.empty())
+
+    async def test_periodic_task_uses_live_api_queries(self):
+        self.cog.check_existing_names = AsyncMock()
+        second_cycle = asyncio.Event()
+        calls = 0
+        async def pause(seconds):
+            nonlocal calls
+            self.assertEqual(seconds, 60)
+            calls += 1
+            if calls == 2:
+                second_cycle.set()
+                await asyncio.Event().wait()
+        with patch('cogs.profile.asyncio.sleep', side_effect=pause):
+            task = asyncio.create_task(self.cog.poll_names())
+            await asyncio.wait_for(second_cycle.wait(), 1)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.cog.check_existing_names.assert_awaited_once_with(refresh=True)
 
     async def test_startup_waits_for_queue_space_instead_of_dropping_suspects(self):
         guild = self.member.guild
