@@ -5,7 +5,7 @@ from protection.common.interactions import acknowledge, respond
 from security.policy import owner, SecurityError
 
 BOOL_LABELS = dict(remove_powers='Retirar poderes perigosos', kick_bots='Expulsar bots adicionados sem autorização',
-    delete_webhooks='Excluir webhooks do atacante', ban_attackers='Banir atacante (padrão desligado)', lockdown='Acionar lockdown compartilhado',
+    delete_webhooks='Excluir webhooks do atacante', ban_attackers='Banir atacante (padrão desligado)', lockdown='Lockdown somente em ataque em massa',
     )
 
 

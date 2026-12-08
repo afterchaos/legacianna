@@ -2,7 +2,7 @@ import discord
 
 from cogs.ui.security.panels import OwnedView
 from protection.common.interactions import acknowledge, respond
-from protection.common.log_channels import CATEGORIES
+from protection.common.log_channels import CATEGORIES, RELATED_CATEGORIES
 from security.policy import SecurityError
 
 
@@ -25,7 +25,7 @@ class LogCategorySelect(discord.ui.Select):
 class LogChannelSelect(discord.ui.ChannelSelect):
     def __init__(self, panel):
         self.panel = panel
-        super().__init__(placeholder='Escolha um canal privado; vazio usa o canal geral',
+        super().__init__(placeholder='Escolha um canal privado; vazio usa as alternativas',
             channel_types=[discord.ChannelType.text], min_values=0, max_values=1, row=1)
         self.sync_default()
 
@@ -69,9 +69,13 @@ class LogChannelsPanel(OwnedView):
         lines = ['**Canais de logs por categoria**', 'Escolha a categoria, selecione um canal privado e salve.']
         for key, label in CATEGORIES.items():
             channel = f'<#{self.routes[key]}>' if key in self.routes else 'canal geral do módulo'
+            if key not in self.routes:
+                alternative=next((self.routes[name] for name in RELATED_CATEGORIES.get(key,()) if name in self.routes),None)
+                if alternative:
+                    channel=f'<#{alternative}> (alternativa configurada)'
             marker = ' • alteração pendente' if key in self.changes else ''
             lines.append(f'**{label}:** {channel}{marker}')
-        lines.append('A seleção vazia volta ao canal geral. Canais de verificação não podem receber logs.')
+        lines.append('Sem destino próprio, administração e punições priorizam canais relacionados antes do geral. Mensagens usam seu destino de filtros. Canais de verificação não podem receber logs.')
         return '\n'.join(lines)
 
     @discord.ui.button(label='Salvar canais de logs', style=discord.ButtonStyle.success, row=2)

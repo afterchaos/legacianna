@@ -176,12 +176,12 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
                             await self.restore_engine.run(guild,job)
                     for guild in self.bot.guilds:
                         settings=await self.repo.settings(guild.id)
-                        if guild.id not in resumed and settings['enabled']:
+                        if guild.id not in resumed:
                             from protection.common.lockdown import claims
                             owners=await claims(guild.id)
                             for record in owners:
-                                if record['source']=='antinuke' and not settings['observe']:
-                                    await self.service.lock(guild,record['incident_id'],record['requested_by'])
+                                if record['source']=='antinuke':
+                                    await self.service.resume_lock(guild,record,settings)
                             interrupted=await self.repo.db.fetchval("UPDATE antinuke_incidents SET status='partial',updated_at=now() WHERE guild_id=$1 AND status='open' RETURNING id",guild.id)
                             if interrupted:
                                 await self.service.notify(guild,settings,'AntiNuke • incidente interrompido',
@@ -256,7 +256,8 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
     async def limits(self,interaction:discord.Interaction):
         await self.access(interaction,change=True)
         settings=await self.repo.settings(interaction.guild.id)
-        text='\n'.join(f'{LABELS[key]}: **{pair[0]} / {pair[1]} s**' for key,pair in settings['limits'].items())
+        text='Limites de contenção individual por responsável. Um caso isolado não autoriza lockdown; emergência exige ação em massa sobre alvos distintos.\n\n'
+        text+='\n'.join(f'{LABELS[key]}: **{pair[0]} / {pair[1]} s**' for key,pair in settings['limits'].items())
         await interaction.followup.send(text,view=LimitsPanel(self,interaction.user.id),ephemeral=True)
 
     async def backup(self,interaction:discord.Interaction,create:bool=False):

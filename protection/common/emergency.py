@@ -67,7 +67,7 @@ class EmergencyService:
             if level < 2 and any(row['source'] == 'antiraid' for row in owners):
                 await release(guild.id, 'antiraid')
         if level >= 2 and any(row['source'] == 'antinuke' for row in owners) and (
-                manual or server_attack(evidence) and 'antinuke_attack' not in evidence.signals):
+                manual or server_attack(evidence) and not set(evidence.signals) & {'antinuke_attack','administrative_mass_attack','administrative_manual'}):
             await claim(guild.id, 'antiraid', state['incident_id'] or 'pending')
         if level > state['level'] and level >= 2 and not manual and not server_attack(evidence):
             level = max(state['level'], 1)
@@ -92,13 +92,28 @@ class EmergencyService:
         if report:
             fields.append(('Início / duração', f'{discord.utils.format_dt(report["started_at"])} • {int((discord.utils.utcnow()-report["started_at"]).total_seconds())} s', False))
         if evidence:
-            fields.extend([('Entradas / contas recentes', f'{evidence.joins} / {evidence.young}', True),
-                           ('Indicadores', ', '.join(evidence.signals) or 'Volume de entradas', False)])
+            from security.administration.rules import LABELS
+            administrative = bool(set(evidence.signals) & {'administrative_mass_attack','administrative_manual'})
+            if not administrative:
+                fields.append(('Entradas / contas recentes', f'{evidence.joins} / {evidence.young}', True))
+            def signal_label(signal):
+                if signal == 'administrative_mass_attack':
+                    return 'Ataque administrativo em massa confirmado'
+                if signal == 'administrative_manual':
+                    return 'Emergência administrativa solicitada manualmente'
+                if signal == 'mixed_administrative_destruction':
+                    return 'Destruição combinada de vários recursos'
+                if signal.startswith('mass_'):
+                    return 'Em massa: ' + LABELS.get(signal[5:],signal[5:])
+                return signal
+            fields.append(('Indicadores', ', '.join(signal_label(signal) for signal in evidence.signals) or 'Volume de entradas', False))
         fields.append(('Medidas / recuperação', '\n'.join(f'{r["resource"]}: {r["status"]} ({r["count"]})' for r in measures) or 'Nenhuma alteração de configuração.', False))
         if number:
             await self.repo.db.execute('UPDATE antiraid_incidents SET report=report || $2::jsonb WHERE id=$1', number,
                 json.dumps({'measures': [dict(r) for r in measures], 'quarantined': quarantined}))
         await self.notify(guild, settings, 'AntiRaid • incidente encerrado' if not level else 'AntiRaid • nível atualizado',
-                          'As quarentenas pendentes permanecem para revisão.' if not level else 'Atividade coletiva detectada por regras locais.', fields=fields)
+                          'As quarentenas pendentes permanecem para revisão.' if not level else
+                          'Contenção do servidor por evidências administrativas confirmadas.' if evidence and set(evidence.signals) & {'administrative_mass_attack','administrative_manual'} else
+                          'Atividade coletiva detectada por regras locais.', fields=fields)
         return state
 

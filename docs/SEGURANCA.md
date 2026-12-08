@@ -25,6 +25,8 @@ A tela principal não mostra uma grade de botões. Formulários específicos só
 
 A proteção administrativa e a validação de cargos são alteradas juntas pelo seletor do painel. Os registros individuais e autorizações existentes são preservados. Os nomes antigos de tabelas e IDs internos não precisam ser configurados pelo usuário.
 
+Resultados de retirada de poderes/timeout usam **Punições e retirada de poderes**; relatórios do incidente usam **Proteção administrativa**. Sem destino administrativo próprio, o roteamento tenta **Cargos**, **Punições** e **Sistema** antes do canal geral. Punições sem destino próprio tentam Cargos, Proteção administrativa e Sistema. Canais inválidos são ignorados nessa ordem; uma falha temporária do banco preserva os destinos conhecidos no cache. O canal de filtros não é usado como alternativa específica para eventos administrativos. Uma associação explicitamente salva para compartilhar canais continua sendo respeitada.
+
 ## Modos
 
 - **Desligada:** suspende novas medidas da proteção selecionada.
@@ -48,6 +50,12 @@ Use **Acompanhar ou retomar recuperação** para ver progresso, retomar um traba
 ## Emergência
 
 Há uma área e uma configuração compartilhada para convites, canais, menções e slowmode. O controle administrativo pode usar apenas pausa de convites; não precisa validar quarentena/verificação para isso. A contenção administrativa retira cargos perigosos, preservando cargos comuns sem poderes.
+
+Contenção individual e lockdown são decisões diferentes. Uma concessão indevida de cargo protegido, um bot adicionado ou uma alteração isolada de permissões/regra pode conter o responsável e gerar registro, mas não bloqueia o servidor inteiro. Repetir alterações no mesmo alvo também não comprova ataque em massa.
+
+O lockdown administrativo automático exige alvos distintos em uma janela curta: pelo menos 3 exclusões de canais/cargos em 10 s, 5 banimentos/expulsões em 15 s, 8 criações de canais/cargos em 10 s, ou 5 alvos em ações perigosas de webhooks/permissões/concessões em 10 s. Limites pessoais configurados mais altos e o multiplicador de autorização continuam sendo respeitados. Ações combinadas exigem ao menos 6 ações distintas no padrão atual, de pelo menos dois tipos, incluindo duas destrutivas. Atividade autorizada de manutenção não entra nessa prova. Spam de mensagens continua sujeito às regras proporcionais da proteção de mensagens/entradas.
+
+O antigo indicador genérico `antinuke_attack` não autoriza mais emergência. Ao reiniciar, pedidos antigos comprovadamente individuais são revisados e suas medidas de lockdown restauradas, sem devolver poderes removidos. Pedidos manuais, outras causas e históricos sem prova suficiente são preservados para revisão; não há liberação indiscriminada.
 
 Cada causa mantém sua solicitação pendente. Uma revisão não libera uma proteção que ainda mantém a emergência. Se houver duas solicitações, o menu indica a ordem de revisão. Isso preserva a segurança sem criar comandos diferentes de lockdown para cada detector.
 

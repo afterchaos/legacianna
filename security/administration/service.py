@@ -9,7 +9,8 @@ from time import monotonic
 import discord
 from protection.common.containment import AttackerContainment
 from antiraid.rules import Evidence
-from security.administration.rules import classify, changed_fields, detect
+from antiraid.repository import decoded
+from security.administration.rules import classify, changed_fields, detect, Detection, isolated_legacy_incident
 from protection.common.coordination import coordinator
 from protection.common import lockdown
 from protection.common.journal import ActionJournal
@@ -33,7 +34,7 @@ class AntiNukeService:
             raise SecurityError('O runtime compartilhado do AntiRaid está indisponível.')
         return cog
 
-    async def notify(self, guild, settings, title, description, *, fields=None):
+    async def notify(self, guild, settings, title, description, *, fields=None, category=None):
         title = title.replace('AntiRaid', 'Proteção administrativa').replace('AntiNuke', 'Proteção administrativa')
         try:
             await self.repo.db.execute('INSERT INTO security_logs(guild_id,action,details) VALUES($1,$2,$3::jsonb)',
@@ -50,7 +51,7 @@ class AntiNukeService:
             channel = getattr(self.bot,'security_log_channels',{}).get(guild.id)
         from protection.common.log_channels import category_for
         security.audit.notify(guild.id, channel, title, description,
-                              fields=fields, critical=True, category=category_for(title))
+                              fields=fields, critical=True, category=category or category_for(title))
 
     async def failure(self, guild, settings, action, error):
         detail = str(error) if isinstance(error, SecurityError) else type(error).__name__
@@ -98,15 +99,17 @@ class AntiNukeService:
             if not decision.attack:
                 return
             key = guild.id, actor
-            last,previous = self.recent.get(key,(-100,None))
-            if monotonic()-last < 5:
+            observed = settings['observe'] or actor == guild.owner_id
+            last,previous,already_critical = self.recent.get(key,(-100,None,False))
+            critical = decision.lockdown and settings['lockdown'] and not observed
+            if monotonic()-last < 5 and not (critical and not already_critical):
                 await self.repo.attach(guild.id,actor,previous)
                 return
-            observed = settings['observe'] or actor == guild.owner_id
             number = await self.repo.incident(guild.id, actor, observed, dict(actions=decision.actions,
-                count=decision.count, targets=decision.targets, mixed=decision.mixed, audit_id=entry.id))
+                count=decision.count, targets=decision.targets, mixed=decision.mixed, audit_id=entry.id,
+                policy=2, lockdown=decision.lockdown, lockdown_signals=decision.lockdown_signals))
             await self.repo.attach(guild.id, actor, number)
-            self.recent[key] = monotonic(),number
+            self.recent[key] = monotonic(),number,critical
             self.recent.move_to_end(key)
             while len(self.recent) > 2048:
                 self.recent.popitem(last=False)
@@ -138,18 +141,21 @@ class AntiNukeService:
                 result['error'] = type(error).__name__
                 await self.failure(guild, settings, f'Incidente #{number}', error)
             # Failure to fetch/contain the actor must not suppress the independent lockdown.
-            if settings['lockdown']:
+            if settings['lockdown'] and decision.lockdown:
                 try:
-                    await self.lock(guild, number, actor)
+                    await self.lock(guild, number, actor, proof=decision)
                     result['lockdown'] = True
                 except Exception as error:
                     result['lockdown_error'] = type(error).__name__
                     await self.failure(guild, settings, 'Lockdown compartilhado', error)
-            await self.repo.finish(number, 'contained' if (result.get('powers_removed') or result.get('banned')) and not result.get('error') else 'partial', result)
+            complete = bool((result.get('powers_removed') or result.get('banned')) and not result.get('error') and not result.get('lockdown_error'))
+            await self.repo.finish(number, 'contained' if complete else 'partial', result)
             await self.notify(guild, settings, 'AntiNuke • resultado da contenção',
                 f'Incidente #{number} • autor `{actor}` • ações: {", ".join(decision.actions)}.',
                 fields=[('Quantidade detectada',str(decision.count),True),('Alvos afetados',', '.join(map(str,decision.targets))[:1000] or 'Servidor',False),
-                        ('Resultado verificado', str(result), False),('Estado','Contido' if (result.get('powers_removed') or result.get('banned')) and not result.get('error') else 'Parcial: revisão necessária',False)])
+                        ('Resultado verificado', str(result), False),
+                        ('Emergência do servidor','Acionada por ataque em massa' if result.get('lockdown') else 'Falha ao aplicar; revisão necessária' if result.get('lockdown_error') else 'Desativada na configuração' if not settings['lockdown'] else 'Não acionada: contenção individual',False),
+                        ('Estado','Contido' if complete else 'Parcial: revisão necessária',False)])
 
     async def effect(self, guild, actor, incident, operation, target_id):
         """Persist intent before optional API operations. Uncertain effects require manual review."""
@@ -183,7 +189,10 @@ class AntiNukeService:
                 # Keep pending: never silently repeat an uncertain destructive API call.
                 raise
 
-    async def lock(self, guild, incident, requested_by):
+    async def lock(self, guild, incident, requested_by, *, proof=None):
+        manual = incident == 'manual'
+        if not manual and (proof is None or not proof.lockdown or not proof.lockdown_signals):
+            raise SecurityError('Lockdown automático exige evidência de ataque administrativo em massa. A ocorrência individual permanece em contenção local.')
         raid = self.raid
         async with raid.service.locks[guild.id % 64]:
             async with raid.repo.guard(guild.id):
@@ -192,21 +201,62 @@ class AntiNukeService:
                 old_claims = await lockdown.claims(guild.id)
                 if state['level'] >= 2 and not any(r['source'] == 'antinuke' for r in old_claims):
                     await lockdown.claim(guild.id, 'antiraid', state['incident_id'])
-                await lockdown.claim(guild.id, 'antinuke', incident, requested_by)
-                evidence = Evidence(3, 0, 0, ('antinuke_attack',), frozenset())
+                own = next((row for row in old_claims if row['source']=='antinuke'),None)
+                reference = 'manual' if own and own['incident_id']=='manual' else incident
+                await lockdown.claim(guild.id, 'antinuke', reference, requested_by)
+                signals = ('administrative_manual',) if manual else ('administrative_mass_attack', *proof.lockdown_signals)
+                evidence = Evidence(3, 0, 0, signals, frozenset({requested_by}) if requested_by else frozenset())
                 await raid.service.transition(guild, {**settings, 'observe': False}, state, 3, evidence,
                                               manual=state['manual'])
                 if state['level']>=2:
                     # Reconcile incomplete shared measures after a restart using their existing journal.
                     await raid.service.lockdown(guild,{**settings,'observe':False},await raid.repo.state(guild.id))
 
-    async def unlock(self, guild):
+    async def resume_lock(self, guild, record, settings):
+        reference = record['incident_id']
+        if reference == 'manual':
+            if settings['enabled'] and not settings['observe']:
+                await self.lock(guild, 'manual', record['requested_by'])
+            return
+        if not reference or not str(reference).isdecimal():
+            await self.failure(guild, settings, 'Emergência pendente', SecurityError('Referência antiga sem prova suficiente. Revise a emergência pelo painel.'))
+            return
+        incident = await self.repo.db.fetchrow('SELECT evidence,result,observed,status,created_at FROM antinuke_incidents WHERE guild_id=$1 AND id=$2',guild.id,int(reference))
+        if not incident or incident['observed']:
+            await self.failure(guild,settings,'Emergência pendente',SecurityError('Não foi possível validar o incidente; nenhuma medida adicional foi aplicada. Revise pelo painel.'))
+            return
+        evidence = decoded(incident['evidence']) or {}
+        if evidence.get('policy') == 2 and evidence.get('lockdown') and evidence.get('lockdown_signals'):
+            proof=Detection(True,evidence.get('count',0),tuple(evidence.get('actions',())),tuple(evidence.get('targets',())),
+                            bool(evidence.get('mixed')),True,tuple(evidence['lockdown_signals']))
+            if settings['enabled'] and not settings['observe']:
+                await self.lock(guild,reference,record['requested_by'],proof=proof)
+        elif isolated_legacy_incident(evidence):
+            manual_history = await self.repo.db.fetchval("SELECT EXISTS(SELECT 1 FROM security_logs WHERE guild_id=$1 "
+                "AND action='antinuke_event' AND details->>'title' LIKE '%lockdown manual' "
+                "AND ($2::timestamptz IS NULL OR created_at >= $2 - interval '5 seconds') AND created_at <= $3)",
+                guild.id,record.get('created_at'),incident.get('created_at') or discord.utils.utcnow())
+            if manual_history:
+                await self.failure(guild,settings,'Emergência antiga pendente',SecurityError('Há solicitação manual no histórico deste período. As medidas foram preservadas para revisão pelo painel.'))
+                return
+            released=await self.unlock(guild,expected_incident=str(reference))
+            result={**(decoded(incident['result']) or {}),'lockdown':False,'legacy_personal_lockdown_removed':True}
+            await self.repo.finish(int(reference),'reviewed',result)
+            await self.notify(guild,settings,'Proteção administrativa • emergência antiga corrigida',
+                'O indicador antigo correspondia a uma ocorrência individual. A ocorrência foi revisada; '
+                + ('as medidas de lockdown foram restauradas.' if released else 'outras solicitações e lockdowns manuais foram preservados.'))
+        else:
+            await self.failure(guild,settings,'Emergência antiga pendente',SecurityError('O indicador genérico antigo não comprova ataque em massa. As medidas existentes foram preservadas sem reaplicação automática; revise pelo painel.'))
+
+    async def unlock(self, guild, *, expected_incident=None):
         raid = self.raid
         async with raid.service.locks[guild.id % 64]:
             async with raid.repo.guard(guild.id):
                 owners=await lockdown.claims(guild.id)
                 own=next((record for record in owners if record['source']=='antinuke'),None)
                 if own is None:
+                    return False
+                if expected_incident is not None and str(own['incident_id']) != str(expected_incident):
                     return False
                 await lockdown.release(guild.id, 'antinuke')
                 others = await lockdown.claims(guild.id)

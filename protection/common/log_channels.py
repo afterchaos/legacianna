@@ -20,6 +20,10 @@ CATEGORIES = {
     'recuperacao': 'Backups, restauração e reset',
     'sistema': 'Configuração, falhas e filas',
 }
+RELATED_CATEGORIES = {
+    'antinuke': ('cargos', 'punicoes', 'sistema'),
+    'punicoes': ('cargos', 'antinuke', 'sistema'),
+}
 
 
 def private_log_channel(guild, channel):
@@ -77,7 +81,7 @@ async def routes_for(bot, guild_id):
     if cached and monotonic() - cached[0] < 60:
         routes = cached[1]
     elif database.pool is None:
-        routes = {}
+        routes = cached[1] if cached else {}
     else:
         try:
             raw = await database.pool.fetchval('SELECT log_channels FROM security_settings WHERE guild_id=$1', guild_id)
@@ -85,10 +89,22 @@ async def routes_for(bot, guild_id):
             remember_routes(bot, guild_id, routes)
         except Exception as error:
             log.warning('protection_log_routes_unavailable guild=%s type=%s', guild_id, type(error).__name__)
-            routes = {}
+            routes = cached[1] if cached else {}
     return routes
 
 
 async def destination(bot, guild_id, category, fallback):
+    return (await destinations(bot, guild_id, category, fallback))[0]
+
+
+async def destinations(bot, guild_id, category, fallback):
     routes = await routes_for(bot, guild_id)
-    return routes.get(category, fallback), category in routes
+    candidates, seen = [], set()
+    for key in (category, *RELATED_CATEGORIES.get(category, ())):
+        number = routes.get(key)
+        if number and number not in seen:
+            candidates.append((number, True))
+            seen.add(number)
+    if fallback not in seen:
+        candidates.append((fallback, False))
+    return candidates or [(fallback, False)]

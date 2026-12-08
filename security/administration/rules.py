@@ -25,6 +25,15 @@ DEFAULTS = dict(enabled=False, observe=True, remove_powers=True, kick_bots=False
     ban_attackers=False, lockdown=True, backup_enabled=False, backup_interval=21600, backup_retention=10,
     mixed_count=6, mixed_window=15, authorized_multiplier=4, limits={key: list(value) for key, value in LIMITS.items()})
 
+# Personal containment limits do not grant permission to lock the entire guild.
+SERVER_LIMITS = {
+    'channel_delete': (3, 10), 'role_delete': (3, 10),
+    'ban': (5, 15), 'kick': (5, 15),
+    'channel_create': (8, 10), 'role_create': (8, 10), 'webhook_create': (5, 10),
+    'role_permissions': (5, 10), 'channel_permissions': (5, 10), 'dangerous_grant': (5, 10),
+}
+DESTRUCTIVE = {'channel_delete', 'role_delete', 'ban', 'kick'}
+
 
 def validate(settings):
     if not isinstance(settings, dict) or set(settings) - set(DEFAULTS):
@@ -76,6 +85,44 @@ class Detection:
     actions: tuple
     targets: tuple
     mixed: bool
+    lockdown: bool = False
+    lockdown_signals: tuple = ()
+
+
+def lockdown_evidence(events, settings, *, now):
+    groups = defaultdict(list)
+    seen = set()
+    for row in events:
+        if row['audit_id'] in seen:
+            continue
+        seen.add(row['audit_id'])
+        if row['action'] in SERVER_LIMITS and not row.get('maintenance', False) and row.get('target_id') is not None:
+            age = (now-row['occurred_at']).total_seconds()
+            if 0 <= age <= SERVER_LIMITS[row['action']][1]:
+                groups[row['action']].append(row)
+    signals = []
+    for action, rows in groups.items():
+        minimum, _ = SERVER_LIMITS[action]
+        multiplier = settings['authorized_multiplier'] if all(row.get('authorized', False) for row in rows) else 1
+        required = max(minimum, settings['limits'][action][0]) * multiplier
+        if len({row['target_id'] for row in rows}) >= required:
+            signals.append('mass_' + action)
+    combined = [row for rows in groups.values() for row in rows]
+    multiplier = settings['authorized_multiplier'] if combined and all(row.get('authorized', False) for row in combined) else 1
+    distinct = {(row['action'], row['target_id']) for row in combined}
+    destroyed = {(row['action'], row['target_id']) for row in combined if row['action'] in DESTRUCTIVE}
+    if len(distinct) >= max(5, settings['mixed_count']) * multiplier and len(destroyed) >= 2 * multiplier and len({action for action, _ in distinct}) >= 2:
+        signals.append('mixed_administrative_destruction')
+    return tuple(sorted(signals))
+
+
+def isolated_legacy_incident(evidence):
+    """Only narrowly proven personal cases can release an older automatic request."""
+    personal = {'dangerous_grant', 'role_permissions', 'member_role_update', 'bot_add', 'automod_rules'}
+    targets = evidence.get('targets') or []
+    actions = set(evidence.get('actions') or [])
+    return bool(actions and actions <= personal and len(set(targets)) == 1
+                and not evidence.get('mixed') and not evidence.get('lockdown'))
 
 
 def detect(events, settings, *, now, protected=False, authorized=False, maintenance=False):
@@ -99,5 +146,6 @@ def detect(events, settings, *, now, protected=False, authorized=False, maintena
     combined = [row for row in fresh if (now-row['occurred_at']).total_seconds() <= settings['mixed_window']]
     multiplier = settings['authorized_multiplier'] if combined and all(row.get('authorized', authorized) for row in combined) else 1
     mixed = len({row['audit_id'] for row in combined}) >= settings['mixed_count'] * multiplier and len({row['action'] for row in combined}) >= 2
-    return Detection(bool(attacks) or mixed, count if not mixed else len(combined), tuple(sorted(attacks or {row['action'] for row in combined})),
-                     tuple(sorted({row['target_id'] for row in fresh if row['target_id'] is not None}))[:100], mixed)
+    signals = lockdown_evidence(fresh, settings, now=now)
+    return Detection(bool(attacks) or mixed or bool(signals), count if not mixed else len(combined), tuple(sorted(attacks or {row['action'] for row in combined})),
+                     tuple(sorted({row['target_id'] for row in fresh if row['target_id'] is not None}))[:100], mixed, bool(signals), signals)

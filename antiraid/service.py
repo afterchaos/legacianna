@@ -64,14 +64,14 @@ class AntiRaidService(EmergencyService, QuarantineService):
                         'A limpeza de menções não foi concluída. Confira Gerenciar mensagens e a fila de limpeza.', critical=True)
             future.add_done_callback(completed)
 
-    async def notify(self, guild, settings, title, description, *, fields=None):
+    async def notify(self, guild, settings, title, description, *, fields=None, category=None):
         from protection.common.log_channels import category_for
         security = self.bot.get_cog('Security')
         if security:
             grouped = 'quarentena' in title.lower() or 'revisão necessária' in title.lower()
             security.audit.notify(guild.id, settings['log_channel_id'], title, description,
                 critical=True, fields=fields or [('Detalhes', description, False)],
-                group_key='antiraid:' + title if grouped else None, category=category_for(title + ' ' + description))
+                group_key='antiraid:' + title if grouped else None, category=category or category_for(title + ' ' + description))
         else:
             log.error('antiraid_notification_unavailable guild=%s', guild.id)
 
@@ -296,11 +296,14 @@ class AntiRaidService(EmergencyService, QuarantineService):
                 if settings['enabled']:
                     self.configs[guild.id] = settings
                 restore_lockdown = state['manual']
+                reapply_lockdown = True
                 if state['level'] >= 2 and not state['manual']:
                     report = await self.repo.db.fetchrow('SELECT report FROM antiraid_incidents WHERE id=$1', state['incident_id'])
                     signals = set((decoded(report['report']) or {}).get('signals', ())) if report else set()
                     from protection.common.lockdown import claims
-                    restore_lockdown = bool(signals & {'channel_delete', 'channel_create', 'coordinated_attack', 'antinuke_attack'}) or bool(await claims(guild.id))
+                    verified = {'channel_delete', 'channel_create', 'coordinated_attack', 'administrative_mass_attack', 'administrative_manual'}
+                    restore_lockdown = bool(signals & verified) or bool(await claims(guild.id))
+                    reapply_lockdown = not ('antinuke_attack' in signals and not signals & verified)
                     if not restore_lockdown:
                         state = await self.transition(guild, settings, state, 1)
                 if state['level']:
@@ -308,7 +311,7 @@ class AntiRaidService(EmergencyService, QuarantineService):
                     self.states[guild.id], self.configs[guild.id] = state, settings
                     await self.notify(guild, settings, 'AntiRaid • estado recuperado',
                         f'Incidente #{state["incident_id"]} • {LEVELS[state["level"]]}. Registros pendentes serão reconciliados sem repetir ações incertas.')
-                    if state['level'] >= 2 and restore_lockdown and settings['enabled'] and not settings['observe']:
+                    if state['level'] >= 2 and restore_lockdown and reapply_lockdown and settings['enabled'] and not settings['observe']:
                         await self.lockdown(guild, settings, state)
                         pending = await self.repo.snapshots(guild.id, f'incident:{state["incident_id"]}')
                         if any(row['status'] in {'pending', 'failed'} for row in pending):

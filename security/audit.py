@@ -137,18 +137,19 @@ class Audit:
                 else:
                     guild_id, channel_id, action, details, critical, fields, category = item
                     card = embed(action, details, critical=critical, fields=fields)
-                from protection.common.log_channels import destination, category_for, private_log_channel
+                from protection.common.log_channels import destinations, private_log_channel
                 category = group.category if group else category
-                fallback = channel_id
-                channel_id, dedicated = await destination(self.bot, guild_id, category, channel_id)
                 guild = self.bot.get_guild(guild_id)
-                channel = guild.get_channel(channel_id) if guild else None
-                if dedicated and not private_log_channel(guild, channel):
-                    log.error('security_log_channel_invalid guild=%s category=%s', guild_id, category)
-                    channel = guild.get_channel(fallback) if guild and fallback else None
-                    if not private_log_channel(guild, channel):
+                channel, invalid = None, False
+                for candidate, dedicated in await destinations(self.bot, guild_id, category, channel_id):
+                    selected = guild.get_channel(candidate) if guild and candidate else None
+                    if (dedicated or invalid) and not private_log_channel(guild, selected):
+                        invalid = True
+                        log.error('security_log_channel_invalid guild=%s category=%s', guild_id, category)
                         continue
-                    channel_id = fallback
+                    if selected:
+                        channel, channel_id = selected, candidate
+                        break
                 if group and group.output_channel_id != channel_id:
                     group.message = None
                     group.output_channel_id = channel_id

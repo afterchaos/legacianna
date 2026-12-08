@@ -76,6 +76,92 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.deliver(audit)
         self.channels[101].send.assert_awaited_once()
 
+    async def test_administrative_incident_uses_roles_before_message_general(self):
+        remember_routes(self.bot,10,{'mensagens':70,'cargos':102,'punicoes':103})
+        audit=Audit(self.bot)
+        audit.notify(10,70,'Proteção administrativa • resultado da contenção','Incidente')
+        await self.deliver(audit)
+        self.channels[102].send.assert_awaited_once()
+        self.channels[70].send.assert_not_awaited()
+
+    async def test_explicit_administrative_destination_has_priority(self):
+        remember_routes(self.bot,10,{'mensagens':70,'antinuke':101,'cargos':102,'punicoes':103})
+        audit=Audit(self.bot)
+        audit.notify(10,70,'Proteção administrativa • resultado da contenção','Incidente')
+        await self.deliver(audit)
+        self.channels[101].send.assert_awaited_once()
+        self.channels[102].send.assert_not_awaited()
+        self.channels[70].send.assert_not_awaited()
+
+    async def test_invalid_administrative_destination_tries_related_private_routes(self):
+        remember_routes(self.bot,10,{'mensagens':70,'antinuke':999,'cargos':101,'punicoes':103})
+        self.channels[101].permissions_for=lambda role:discord.Permissions.all()
+        audit=Audit(self.bot)
+        audit.notify(10,70,'Proteção administrativa • resultado da contenção','Incidente')
+        await self.deliver(audit)
+        self.channels[103].send.assert_awaited_once()
+        self.channels[101].send.assert_not_awaited()
+        self.channels[70].send.assert_not_awaited()
+
+    async def test_expired_cached_routes_survive_transient_database_failure(self):
+        remember_routes(self.bot,10,{'mensagens':70,'antinuke':102})
+        cached=self.bot.protection_log_routes[10]
+        self.bot.protection_log_routes[10]=(cached[0]-61,cached[1])
+        pool=NS(fetchval=AsyncMock(side_effect=OSError('Database temporarily unavailable')))
+        with patch('database.pool',pool):
+            self.assertEqual(await destination(self.bot,10,'antinuke',70),(102,True))
+
+    async def test_expired_cached_routes_are_used_while_pool_is_offline(self):
+        remember_routes(self.bot,10,{'antinuke':102})
+        cached=self.bot.protection_log_routes[10]
+        self.bot.protection_log_routes[10]=(cached[0]-61,cached[1])
+        with patch('database.pool',None):
+            self.assertEqual(await destination(self.bot,10,'antinuke',70),(102,True))
+
+    async def test_administrative_executor_category_is_explicitly_punishment(self):
+        from security.administration.service import AntiNukeService
+        remember_routes(self.bot,10,{'mensagens':70,'antinuke':102,'punicoes':103})
+        audit=Audit(self.bot)
+        self.bot.get_cog=lambda name:NS(audit=audit) if name=='Security' else None
+        repo=NS(db=NS(execute=AsyncMock(),fetchval=AsyncMock(return_value=70)))
+        service=AntiNukeService(NS(bot=self.bot,repo=repo))
+        await service.notify(self.guild,{},'AntiRaid • resultado da contenção','Cargo removido',category='punicoes')
+        await self.deliver(audit)
+        self.channels[103].send.assert_awaited_once()
+        self.channels[102].send.assert_not_awaited()
+        self.channels[70].send.assert_not_awaited()
+
+    async def test_grouped_administrative_report_keeps_its_route(self):
+        from protection.common.coordination import coordinator
+        remember_routes(self.bot,10,{'mensagens':70,'cargos':102})
+        audit=Audit(self.bot)
+        async with coordinator(self.bot).actor(10,2):
+            audit.notify(10,70,'Proteção administrativa • resultado da contenção','Incidente')
+        for group in audit.groups.values():
+            group.next_update=0
+        await self.deliver(audit)
+        self.channels[102].send.assert_awaited_once()
+        self.channels[70].send.assert_not_awaited()
+
+    async def test_executor_does_not_send_empty_punishment_card(self):
+        import test_antiraid as base
+        fixture=base.ServiceTests()
+        await fixture.asyncSetUp()
+        settings={**fixture.repo.config,'timeout_attackers':False}
+        result=await fixture.service.containment.apply(fixture.member,settings,{'incident_id':1})
+        self.assertIsNotNone(result)
+        fixture.audit.notify.assert_not_called()
+
+    async def test_executor_marks_real_power_removal_as_punishment(self):
+        import test_antiraid as base
+        fixture=base.ServiceTests()
+        await fixture.asyncSetUp()
+        fixture.legitimate.permissions=discord.Permissions(administrator=True)
+        settings={**fixture.repo.config,'timeout_attackers':False}
+        await fixture.service.containment.apply(fixture.member,settings,{'incident_id':1})
+        fixture.member.remove_roles.assert_awaited_once()
+        self.assertEqual(fixture.audit.notify.call_args.kwargs['category'],'punicoes')
+
     async def test_public_or_deleted_destination_uses_only_private_fallback(self):
         self.channels[101].permissions_for = lambda role: discord.Permissions.all()
         remember_routes(self.bot, 10, {'antiraid': 101, 'quarentena': 999})
@@ -179,4 +265,11 @@ class LogConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view.channel_picker.default_values[0].id, 90)
         self.assertIn('<#90>', view.summary())
         view.to_components()
+        view.stop()
+
+    async def test_panel_shows_administrative_alternative_instead_of_message_general(self):
+        view=LogChannelsPanel(NS(),10,1,{'mensagens':90,'cargos':91})
+        line=next(line for line in view.summary().splitlines() if '**Proteção administrativa:**' in line)
+        self.assertIn('<#91>',line)
+        self.assertNotIn('<#90>',line)
         view.stop()

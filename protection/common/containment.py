@@ -145,10 +145,11 @@ class AttackerContainment:
         self.recent.move_to_end(key)
         while len(self.recent) > 2000:
             self.recent.popitem(last=False)
-        await self.service.notify(guild, settings, 'AntiRaid • resultado da contenção',
-            f'Membro `{target.id}` • cargos retirados: {len(removed)} • cargos de bot neutralizados: {len(neutralized)} • pendências: {len(blocked)}.',
-            fields=[('Cargos retirados', ', '.join(map(str, removed)) or 'Nenhum', False),
-                    ('Poderes de cargos gerenciados retirados', ', '.join(map(str, neutralized)) or 'Nenhum', False),
-                    ('Cargos não alterados', ', '.join(map(str, blocked)) or 'Nenhum', False),
-                    ('Timeout', timeout, False)])
+        if removed or neutralized or blocked or permissions.administrator or timeout != 'Desativado na configuração':
+            await self.service.notify(guild, settings, 'AntiRaid • resultado da contenção',
+                f'Membro `{target.id}` • cargos retirados: {len(removed)} • cargos de bot neutralizados: {len(neutralized)} • pendências: {len(blocked)}.',
+                fields=[('Cargos retirados', ', '.join(map(str, removed)) or 'Nenhum', False),
+                        ('Poderes de cargos gerenciados retirados', ', '.join(map(str, neutralized)) or 'Nenhum', False),
+                        ('Cargos não alterados', ', '.join(map(str, blocked)) or 'Nenhum', False),
+                        ('Timeout', timeout, False)], category='punicoes')
         return target, permissions

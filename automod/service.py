@@ -20,7 +20,7 @@ from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, Securi
 from protection.common.actions import power_change, apply_power_change, apply_timeout, exempt
 from protection.common.coordination import coordinator
 from protection.common.runtime import accepts_automod
-from protection.common.log_channels import private_log_channel, destination
+from protection.common.log_channels import private_log_channel, destinations
 
 log = logging.getLogger('legacianna.automod')
 ACTIONS = {'pending': 'Pendente de revisão', 'observed': 'Somente registro', 'warning': 'Advertência enviada',
@@ -334,11 +334,13 @@ class AutomodService:
                       fields=punishment_fields, warning=True))
 
     async def _send_log_category(self, message, settings, number, category, card):
-        channel_id, _ = await destination(self.bot, message.guild.id, category, settings['log_channel_id'])
-        channel = message.guild.get_channel(channel_id) if channel_id else None
-        if not private_log_channel(message.guild, channel) and channel_id != settings['log_channel_id']:
-            channel = message.guild.get_channel(settings['log_channel_id']) if settings['log_channel_id'] else None
-        if not private_log_channel(message.guild, channel):
+        channel = None
+        for channel_id, _ in await destinations(self.bot, message.guild.id, category, settings['log_channel_id']):
+            candidate = message.guild.get_channel(channel_id) if channel_id else None
+            if private_log_channel(message.guild, candidate):
+                channel = candidate
+                break
+        if channel is None:
             log.warning('automod_log_unavailable guild=%s incident=%s category=%s', message.guild.id, number, category)
             return
         try:
