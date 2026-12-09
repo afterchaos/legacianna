@@ -56,13 +56,13 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         self.member.edit.assert_not_awaited()
         self.service.send_log.assert_not_awaited()
 
-    async def test_configured_word_changes_nickname_and_sends_one_notification(self):
+    async def test_configured_word_changes_nickname_without_dm(self):
         self.member.nick = 'expressao teste'
         self.service.text_repo.settings.return_value = {**TEXT_DEFAULTS, 'words': ['expressao teste']}
         await self.service.scan(self.member)
         self.member.edit.assert_awaited_once_with(nick='Membro 2', reason='Legacy Security • perfil #7')
-        self.member.send.assert_awaited_once()
-        self.assertEqual(self.repo.finish.await_args.args, (7, 'renamed', True, False))
+        self.member.send.assert_not_awaited()
+        self.assertEqual(self.repo.finish.await_args.args, (7, 'renamed', False, False))
 
     async def test_username_and_global_display_name_are_checked(self):
         self.member.name = 'vendo conta discord'
@@ -71,7 +71,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         await self.service.scan(self.member)
         fields = [call.args[1] for call in self.repo.claim.await_args_list]
         self.assertEqual(fields, ['name', 'global_name'])
-        self.member.send.assert_awaited_once()
+        self.member.send.assert_not_awaited()
         self.member.edit.assert_awaited_once()
 
     async def test_bad_username_hidden_by_clean_nickname_does_not_replace_clean_name(self):
@@ -79,7 +79,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         self.member.nick = '[Cl] Jogador'
         await self.service.scan(self.member)
         self.member.edit.assert_not_awaited()
-        self.member.send.assert_awaited_once()
+        self.member.send.assert_not_awaited()
 
     async def test_observation_does_not_change_or_notify(self):
         self.settings['observe'] = True
@@ -94,7 +94,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         await self.service.scan(self.member)
         self.assertEqual(self.repo.claim.await_args.args[3].category, 'accounts')
         self.member.edit.assert_awaited_once_with(nick='Membro 2', reason='Legacy Security • perfil #7')
-        self.member.send.assert_awaited_once()
+        self.member.send.assert_not_awaited()
 
     async def test_server_display_name_uses_live_words_from_message_filter(self):
         configured = {**copy.deepcopy(TEXT_DEFAULTS), 'words': []}
@@ -185,14 +185,14 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await cog.cog_unload()
 
-    async def test_three_flagged_fields_create_one_report_and_one_notification(self):
+    async def test_three_flagged_fields_create_one_report_without_dm(self):
         self.member.name = self.member.global_name = self.member.nick = 'vendo conta hackeada'
         await self.service.scan(self.member, manual=True)
         self.assertEqual(self.repo.claim.await_count, 3)
         self.service.send_log.assert_awaited_once()
         self.assertEqual(len(self.service.send_log.await_args.kwargs['related']), 2)
         self.member.edit.assert_awaited_once()
-        self.member.send.assert_awaited_once()
+        self.member.send.assert_not_awaited()
 
     async def test_grouped_report_lists_all_flagged_fields_in_one_embed(self):
         self.settings.update(observe=True, log_channel_id=55)
@@ -225,7 +225,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         await self.service.scan(self.member)
         await self.service.scan(self.member)
         self.service.send_log.assert_awaited_once()
-        self.member.send.assert_awaited_once()
+        self.member.send.assert_not_awaited()
         self.assertEqual(len(seen), 3)
 
     async def test_owner_immunity_is_preserved(self):
@@ -252,7 +252,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         await self.service.scan(self.member)
         self.assertEqual(self.repo.claim.await_args.args[3].category, 'impersonation')
         self.member.edit.assert_not_awaited()
-        self.member.send.assert_awaited_once()
+        self.member.send.assert_not_awaited()
 
     async def test_admin_and_configured_staff_roles_supply_reference_names(self):
         staff = self.member_named(3, 'staff', global_name='Moderador Legacy', roles=[NS(id=8)])
@@ -318,7 +318,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         await self.service.scan(self.member)
         self.assertEqual(self.service.visual.await_count, 2)
         self.member.edit.assert_not_awaited()
-        self.member.send.assert_awaited_once()
+        self.member.send.assert_not_awaited()
         self.assertEqual({call.args[1] for call in self.repo.claim.await_args_list}, {'avatar', 'banner'})
 
     async def test_banner_fetch_is_cached_and_manual_scan_refreshes_it(self):

@@ -378,7 +378,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         first = self.message(text='proibido assunto um')
         await asyncio.gather(self.service.process(first), self.service.process(first))
         first.delete.assert_awaited_once()
-        self.target.send.assert_awaited_once()
+        self.target.send.assert_not_awaited()
         await self.service.process(self.message(2, text='proibido assunto dois'))
         deadline = self.target.timeout.await_args.args[0]
         self.assertAlmostEqual((deadline - discord.utils.utcnow()).total_seconds(), 300, delta=3)

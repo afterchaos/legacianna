@@ -270,13 +270,6 @@ class ProfileService:
                                 action = 'rename_failed'
                         else:
                             action = 'rename_blocked'
-                    if current['notify'] and not notified and result.category != 'unverified':
-                        try:
-                            await target.send('Legacy Security • seu perfil precisa de revisão. Confira seu nome, apelido e imagens '
-                                f'e procure a moderação do servidor. Ocorrência #{number}.', allowed_mentions=discord.AllowedMentions.none())
-                            notified = True
-                        except discord.HTTPException:
-                            pass
                 await self.repo.finish(number, action, notified, observed)
                 reports.append((number, field, result, action, notified))
             if reports:

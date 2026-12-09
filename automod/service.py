@@ -252,11 +252,6 @@ class AutomodService:
                         deleted = True
                     except discord.HTTPException:
                         pass
-                if not minutes and not plain_link:
-                    try:
-                        await message.author.send(f'Legacy Security • advertência #{number}\n{finding.reason}. Evite novas infrações.', allowed_mentions=discord.AllowedMentions.none())
-                    except discord.HTTPException:
-                        action = 'warning_dm_failed'
             await self.repo.finish(number, action, deleted, previous, applied)
             await self.send_log(message, settings, finding, number, action, deleted, containment=containment)
 
