@@ -268,7 +268,7 @@ class SpamTracker:
             self.link_entries.popitem(last=False)
         return units > 0 and sum(row[3] for row in records) >= LINK_SPAM_COUNT
 
-    def check(self, guild_id, user_id, message_id, text, settings, *, edited=False, now=None, channel_id=None, media_count=0, mention_everyone=None):
+    def check(self, guild_id, user_id, message_id, text, settings, *, edited=False, now=None, channel_id=None, media_count=0, mention_everyone=None, sticker_only=False):
         now = monotonic() if now is None else now
         mention = self.mentions.check(guild_id, user_id, message_id, text,
             count=settings.get('broadcast_count', 3), window=settings['window_seconds'],
@@ -283,17 +283,22 @@ class SpamTracker:
         link_units = len(link_targets(text)) + media_count
         link_spam = self.link_spam(key, message_id, channel_id, link_units, now)
         if not edited and not any(item[1] == message_id for item in records):
-            records.append((now, message_id, digest, channel_id, link_units))
+            records.append((now, message_id, digest, channel_id, link_units, sticker_only))
         elif edited:
             for index, record in enumerate(records):
                 if record[1] == message_id:
-                    records[index] = (record[0], message_id, digest, channel_id, max(record[4], link_units))
+                    records[index] = (record[0], message_id, digest, channel_id, max(record[4], link_units), sticker_only)
                     break
         self.entries[key] = records
         while len(self.entries) > self.capacity:
             self.entries.popitem(last=False)
+        # Native stickers have their own flood count; two reactions must not
+        # inherit a text burst or an old aggressive flood configuration.
+        flood_records = [row for row in records if row[5] == sticker_only and
+            (not sticker_only or now - row[0] <= 10)]
+        flood_count = max(DEFAULTS['flood_count'], settings['flood_count']) if sticker_only else settings['flood_count']
         checks = [
-            (not edited and len(records) >= settings['flood_count'], 'Flood de mensagens'),
+            (not edited and len(flood_records) >= flood_count, 'Flood de mensagens'),
             (not edited and bool(fingerprint) and sum(item[2] == digest for item in records) >= settings['repeat_count'], 'Mensagens repetidas'),
             (len(re.findall(r'<a?:\w+:\d+>|[\U0001F000-\U0001FAFF\u2600-\u27BF]', text)) >= settings['emoji_count'], 'Emojis excessivos'),
             (bool(re.search(r'(.)\1{' + str(settings['repeated_chars'] - 1) + r',}', fingerprint)), 'Caracteres repetidos'),
@@ -313,7 +318,9 @@ class SpamTracker:
             return [(row[2], row[1]) for row in self.mentions.entries.get((guild_id, user_id), ()) if row[3]]
         records = self.entries.get((guild_id, user_id), ())
         if reason == 'Flood de mensagens':
-            return [(record[3], record[1]) for record in records]
+            current = next((record for record in records if record[1] == message_id), None)
+            return [(record[3], record[1]) for record in records if current is not None and
+                record[5] == current[5] and (not current[5] or current[0] - record[0] <= 10)]
         if reason == 'Mensagens repetidas':
             digest = next((record[2] for record in records if record[1] == message_id), None)
             return [(record[3], record[1]) for record in records if record[2] == digest]

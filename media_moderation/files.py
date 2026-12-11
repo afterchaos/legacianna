@@ -43,8 +43,6 @@ def collect(message):
     found = []
     for item in getattr(message, 'attachments', ()):
         found.append(Media(str(item.url), item.filename, kind_for(item.filename), getattr(item, 'size', 0)))
-    for item in getattr(message, 'stickers', ()):
-        found.append(Media(str(item.url), filename(item.url), 'sticker'))
     for embed in getattr(message, 'embeds', ()):
         for key in ('image', 'thumbnail', 'video'):
             url = getattr(getattr(embed, key, None), 'url', None)

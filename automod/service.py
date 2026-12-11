@@ -13,7 +13,7 @@ import discord
 import database
 from automod.classifier import Classifier
 from protection.common.cleanup import DeferredCleanup
-from automod.media import animated_media, rich_message_text
+from automod.media import animated_media, rich_message_text, sticker_only
 from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, safe_for_ai, without_links
 from security.audit import embed
 from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, SecurityError
@@ -71,7 +71,7 @@ class AutomodService:
         tracker = SpamTracker() if test else self.spam
         spam = tracker.check(message.guild.id, message.author.id, message.id, text, settings,
             edited=edited, channel_id=message.channel.id, media_count=media_count,
-            mention_everyone=getattr(message, 'mention_everyone', None))
+            mention_everyone=getattr(message, 'mention_everyone', None), sticker_only=sticker_only(message))
         finding = content_finding(without_links(text), settings)
         if finding and finding.severity != 'light' and finding.source != 'review':
             return replace(finding, spam=spam is not None)
@@ -160,7 +160,7 @@ class AutomodService:
             return False
         spam = self.spam.check(message.guild.id, message.author.id, message.id, message.content,
             settings, edited=edited, channel_id=message.channel.id, media_count=animated_media(message)[0],
-            mention_everyone=getattr(message, 'mention_everyone', None))
+            mention_everyone=getattr(message, 'mention_everyone', None), sticker_only=sticker_only(message))
         if spam is None:
             return False
         content = content_finding(without_links(message.content), settings)

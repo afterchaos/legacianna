@@ -4,6 +4,12 @@ from urllib.parse import urlsplit
 from automod.rules import link_targets
 
 
+def sticker_only(message):
+    return bool(getattr(message, 'stickers', ())) and not (
+        getattr(message, 'content', '').strip() or getattr(message, 'attachments', ()) or
+        getattr(message, 'embeds', ()))
+
+
 def gif_url(value):
     try:
         return urlsplit(str(value)).path.lower().endswith('.gif')

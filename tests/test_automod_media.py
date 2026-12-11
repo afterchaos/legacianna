@@ -55,6 +55,33 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
                 url=f'https://cdn.discordapp.com/stickers/{number}.gif')])
             self.assertIsNone(await self.service.analyze(message, self.settings))
 
+    async def test_two_stickers_do_not_inherit_text_flood_or_aggressive_limits(self):
+        settings = {**self.settings, 'flood_count': 2, 'repeat_count': 2}
+        self.assertIsNone(await self.service.analyze(self.message(content='oi'), settings))
+        for number in (2, 3):
+            message = self.message(id=number, stickers=[NS(url='https://cdn.discordapp.com/stickers/123.gif')])
+            self.assertIsNone(await self.service.analyze(message, settings))
+        finding = await self.service.analyze(self.message(id=4, content='olá'), settings)
+        self.assertEqual(finding.reason, 'Flood de mensagens')
+        self.assertEqual(self.service.spam.cleanup_targets(10, 2, 4, finding.reason), [(3, 1), (3, 4)])
+
+    async def test_real_sticker_flood_is_still_detected_without_links(self):
+        settings = {**self.settings, 'flood_count': 2}
+        for number in range(1, DEFAULTS['flood_count'] + 1):
+            message = self.message(id=number, stickers=[NS(url='https://cdn.discordapp.com/stickers/123.gif')])
+            finding = await self.service.analyze(message, settings)
+            if number < DEFAULTS['flood_count']:
+                self.assertIsNone(finding)
+        self.assertEqual((finding.category, finding.reason), ('spam', 'Flood de mensagens'))
+
+    def test_stickers_outside_short_window_and_duplicate_delivery_are_not_flood(self):
+        tracker = SpamTracker()
+        settings = {**self.settings, 'flood_count': 2, 'window_seconds': 120}
+        for number in range(1, 12):
+            for edited in (False, False, True):
+                self.assertIsNone(tracker.check(10, 2, number, '', settings, now=number * 11,
+                    sticker_only=True, edited=edited))
+
     async def test_sticker_does_not_exempt_an_actual_link_or_forbidden_content(self):
         sticker = NS(format=discord.StickerFormatType.apng, url='https://cdn.discordapp.com/stickers/123')
         for text, category in [('https://evil.example/path', 'links'), ('vendo conta discord', 'accounts')]:

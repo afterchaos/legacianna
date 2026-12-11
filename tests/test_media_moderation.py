@@ -109,14 +109,14 @@ class RulesTests(unittest.TestCase):
             with self.assertRaises(Unverifiable):
                 image_frames(content, settings)
 
-    def test_embeds_stickers_and_links_collected_without_duplicate_uploads(self):
+    def test_native_stickers_are_ignored_while_uploads_and_links_are_collected(self):
         url = 'https://cdn.discordapp.com/a.png'
         message = NS(content='https://allowed.example/b.mp4 https://[',
             attachments=[NS(url=url, filename='a.png', size=10)],
             stickers=[NS(url='https://cdn.discordapp.com/stickers/1.png')],
             embeds=[discord.Embed.from_dict({'image': {'url': url}})])
         items = collect(message)
-        self.assertEqual(len(items), 3)
+        self.assertEqual(len(items), 2)
         self.assertEqual(next(x for x in items if x.url == url).kind, 'image')
 
     def test_model_does_not_punish_roblox_weapon_or_plain_violence(self):
@@ -163,6 +163,15 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patch.stopall)
         patch('config.MEDIA_WORKER_URL', '').start()
         patch('config.MEDIA_LOCAL_OCR_ENABLED', False).start()
+
+    async def test_native_stickers_do_not_trigger_media_permission_or_analysis(self):
+        self.message.attachments = []
+        self.message.stickers = [NS(url='https://cdn.discordapp.com/stickers/123.gif')]
+        await self.service.process(self.message)
+        self.repo.claim_media.assert_not_awaited()
+        self.download.assert_not_awaited()
+        self.provider.classify.assert_not_awaited()
+        self.message.delete.assert_not_awaited()
 
     async def test_local_ocr_detects_account_sale_without_worker_or_visual_api(self):
         self.settings['ai_enabled'] = False
