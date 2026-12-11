@@ -421,6 +421,35 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(cog.queue.get_nowait(), self.message)
 
 
+class MediaPanelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_large_permissions_panel_uses_embed_within_discord_limits(self):
+        settings = copy.deepcopy(DEFAULTS)
+        for rule in settings['permissions'].values():
+            rule['roles'] = list(range(100000000000000000, 100000000000000010))
+        self.assertGreater(len(json.dumps({'permissions': settings['permissions']}, indent=2)), 2000)
+        cog = Media(NS())
+        cog.repo.settings = AsyncMock(return_value=settings)
+        interaction = NS(guild=NS(id=1), user=NS(id=2), followup=NS(send=AsyncMock()))
+        with patch('cogs.media.acknowledge', AsyncMock(return_value=True)):
+            await cog.panel(interaction, 'permissions')
+        kwargs = interaction.followup.send.call_args.kwargs
+        self.assertNotIn('content', kwargs)
+        self.assertLessEqual(len(kwargs['embed'].description), 4096)
+        self.assertIn('```json\n', kwargs['embed'].description)
+        self.assertTrue(kwargs['embed'].description.endswith('```'))
+        self.assertTrue(kwargs['ephemeral'])
+        kwargs['view'].stop()
+
+    async def test_expired_interaction_does_not_load_or_send_panel(self):
+        cog = Media(NS())
+        cog.repo.settings = AsyncMock()
+        interaction = NS(followup=NS(send=AsyncMock()))
+        with patch('cogs.media.acknowledge', AsyncMock(return_value=False)):
+            await cog.panel(interaction, 'permissions')
+        cog.repo.settings.assert_not_awaited()
+        interaction.followup.send.assert_not_awaited()
+
+
 class MediaLogTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.media_channel = NS(send=AsyncMock())
@@ -451,7 +480,7 @@ class MediaLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fields['Mensagem'], '9\n[Ir para a mensagem](https://discord.com/channels/10/3/9)')
         self.assertNotIn(self.message.content, str(kwargs['embed'].to_dict()))
         self.assertEqual(kwargs['allowed_mentions'].to_dict(), discord.AllowedMentions.none().to_dict())
-        self.message.add_reaction.assert_awaited_once_with('🔎')
+        self.message.add_reaction.assert_not_awaited()
 
     async def test_deleted_messages_are_not_marked(self):
         with patch('media_moderation.service.private_log_channel', return_value=True):
@@ -468,10 +497,10 @@ class MediaLogTests(unittest.IsolatedAsyncioTestCase):
         fields = {field.name: field.value for field in self.media_channel.send.await_args.kwargs['embed'].fields}
         self.assertEqual(fields['Mensagem'], '9')
 
-    async def test_reaction_failure_does_not_prevent_private_log(self):
-        self.message.add_reaction.side_effect = discord.Forbidden(NS(status=403, reason='Forbidden'), 'Simulated')
+    async def test_enabled_module_logs_review_without_marking_message(self):
         with patch('media_moderation.service.private_log_channel', return_value=True):
-            await self.service.send_log(self.message, {'log_channel_id': 100}, None, 174, 'observed', False)
+            await self.service.send_log(self.message, {'log_channel_id': 100, 'enabled': True}, None, 174, 'observed', False)
+        self.message.add_reaction.assert_not_awaited()
         self.media_channel.send.assert_awaited_once()
 
     async def test_disabled_module_does_not_mark_message(self):

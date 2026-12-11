@@ -28,7 +28,7 @@ O bot precisa de Message Content Intent e Server Members Intent (já solicitados
 
 Os registros de mídia, incluindo alertas de fila, usam exclusivamente `log_channel_id` de `/media config`, independentemente do canal de palavras proibidas da central de segurança. O log identifica o remetente por menção, nome de usuário e ID, além do canal e ID da mensagem, sem reproduzir a mídia. As menções não geram notificações. Se o destino estiver inválido ou deixar de ser privado, não há redirecionamento para outro canal.
 
-Mensagens com ocorrência de mídia que não forem excluídas recebem a reação 🔎, inclusive em observação ou quando há suspeita para revisão. Imagens sem infração detectada não geram ocorrência, log nem reação apenas pela cobertura parcial do modelo. A marca não confirma infração. O bot precisa de Adicionar reações e Ler histórico de mensagens. Se não puder reagir, o registro privado continua sendo enviado normalmente.
+Ocorrências de mídia são registradas somente no canal privado de moderação, sem adicionar reações às mensagens dos membros. Imagens sem infração detectada não geram ocorrência nem log apenas pela cobertura parcial do modelo.
 
 O campo Mensagem do log inclui **Ir para a mensagem** quando ela não foi excluída, permitindo abrir a publicação original no Discord. Não é um link direto ao arquivo. Para ocorrências de proteção de menores, somente o ID é exibido, sem link para o material suspeito.
 

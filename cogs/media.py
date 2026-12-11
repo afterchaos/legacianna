@@ -137,7 +137,8 @@ class Media(commands.GroupCog, group_name='media', group_description='Moderaçã
         return await authorize(self, interaction)
 
     async def cog_app_command_error(self, interaction, error):
-        log.warning('media_command_failed type=%s', type(error).__name__)
+        original = getattr(error, 'original', error)
+        log.warning('media_command_failed type=%s code=%s', type(original).__name__, getattr(original, 'code', None))
         await respond(interaction, 'Operação não concluída. Confira banco e permissões.', error=True)
 
     async def worker(self):
@@ -193,10 +194,12 @@ class Media(commands.GroupCog, group_name='media', group_description='Moderaçã
                 log.warning('media_edit_unavailable guild=%s message=%s', payload.guild_id, payload.message_id)
 
     async def panel(self, interaction, section):
-        await acknowledge(interaction)
+        if not await acknowledge(interaction):
+            return
         settings = await self.repo.settings(interaction.guild.id)
         summary = json.dumps({k: settings[k] for k in SECTIONS[section]}, ensure_ascii=False, indent=2)
-        await interaction.followup.send(f'Legacy Security • /media {section}\nAtivo: {settings["enabled"]} • Observação: {settings["observe"]}\n```json\n{summary[:3200]}\n```',
+        await interaction.followup.send(embed=embed(f'Legacy Security • /media {section}',
+            f'Ativo: {settings["enabled"]} • Observação: {settings["observe"]}\n```json\n{summary[:3200]}\n```'),
             view=MediaPanel(self, interaction.user.id, section), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name='config', description='Configurar moderação e modo de observação')

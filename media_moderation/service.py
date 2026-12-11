@@ -197,11 +197,6 @@ class MediaService(AutomodService):
         return channel if private_log_channel(message.guild, channel) else None
 
     async def send_log(self, message, settings, finding, number, action, deleted, *, containment=None):
-        if not deleted and settings.get('enabled', True):
-            try:
-                await message.add_reaction('🔎')
-            except discord.HTTPException:
-                log.warning('media_marker_failed guild=%s message=%s incident=%s', message.guild.id, message.id, number)
         _, result, kind, digest = self.log_details
         name = discord.utils.escape_markdown(discord.utils.escape_mentions(str(message.author)))[:120]
         message_reference = str(message.id)
