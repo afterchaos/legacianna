@@ -17,11 +17,11 @@ Somente proprietários do Security alteram a configuração. Administradores nã
 
 | Comando | Uso |
 | --- | --- |
-| `/banir` | Membro, motivo e até três arquivos de prova e/ou link de mensagem |
+| `/banir` | Membro, motivo e até três arquivos de prova |
 | `/mutar` | Membro, duração, motivo e provas; duração como `10m`, `2h` ou `7d` |
 | `/moderacao desmutar` | Membro e motivo para remover o timeout |
 | `/desbanir` | ID numérico do usuário e motivo para remover o banimento |
-| `/moderacao provas` | Número do caso e arquivos/link adicionais; também atende casos originados na auditoria |
+| `/moderacao provas` | Número do caso e arquivos adicionais; também atende casos originados na auditoria |
 | `/moderacao caso` | Consulta do caso, resultado e links para os registros de provas |
 | `/moderacao historico` | Dez casos recentes de um usuário, pelo ID, filtrados pelas permissões de quem consulta |
 | `/moderacao configurar` | Painel com seleção do canal, cargos de ban/mute e botão de opções/usuários |
@@ -47,13 +47,13 @@ No botão **Editar opções e usuários**, envie JSON com apenas os campos que d
 
 As listas aceitam até 25 IDs numéricos. `ban_roles`/`ban_users` autorizam banir e desbanir; `mute_roles`/`mute_users` autorizam aplicar e remover timeout. As listas são substituídas por inteiro, sem alterar os campos omitidos. `log_channel_id` também pode ser definido por JSON, usando um ID numérico de canal privado válido. `@everyone` não pode ser usado para autorizar punições.
 
-`require_evidence` começa ativado: ban e timeout exigem pelo menos um arquivo ou link de mensagem acessível. `notify_dm` envia ao punido o motivo, número do caso e, no timeout, o prazo. DM fechada não desfaz a punição.
+`require_evidence` começa ativado: ban e timeout exigem pelo menos um arquivo anexado como prova. `notify_dm` envia ao punido o motivo, número do caso e, no timeout, o prazo. DM fechada não desfaz a punição.
 
 ## Preservação das provas
 
 Cada comando aceita `prova`, `prova2` e `prova3`. O limite é de 8 MB por arquivo, respeitando também o limite de upload do servidor, e 20 MB no total. Arquivos são copiados para a mensagem do canal privado de registros antes da punição; não dependem apenas do link temporário do anexo original e não são executados ou analisados por IA.
 
-O campo `mensagem` aceita um link de mensagem deste servidor. Tanto o moderador quanto o bot precisam poder ver o canal e ler seu histórico. São preservados autor, canal, ID, link, conteúdo textual e metadados de stickers. Anexos da mensagem são copiados até completar os três arquivos permitidos. Arquivos maiores causam recusa da operação; envie uma captura ou outro arquivo dentro do limite. Mensagens em outros servidores ou canais inacessíveis não são usadas como prova.
+Use os campos de anexo para enviar capturas, fotos, vídeos ou outros arquivos dentro do limite. Registros antigos de mensagens continuam disponíveis no histórico.
 
 Os casos guardam responsável, alvo, motivo, ação, prazos, resultado, origem, arquivos e links dos registros. Provas posteriores viram uma nova mensagem no canal privado e são vinculadas ao caso com o responsável que as adicionou. Não há comando para apagar o histórico. A permanência dos arquivos depende de preservar o canal e suas mensagens no Discord.
 

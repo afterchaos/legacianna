@@ -60,29 +60,12 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_evidence_is_reuploaded_from_bytes_and_large_files_are_rejected(self):
         guild = NS(filesize_limit=MAX_FILE_BYTES)
         item = NS(size=3, filename='print.png', content_type='image/png', read=AsyncMock(return_value=b'png'))
-        files, metadata, source = await collect(guild, NS(), [item])
+        files, metadata = await collect(guild, [item])
         self.assertEqual(files[0].fp.read(), b'png')
         self.assertEqual(metadata[0]['filename'], 'print.png')
-        self.assertEqual(source, {})
         item.size = MAX_FILE_BYTES + 1
         with self.assertRaises(SecurityError):
-            await collect(guild, NS(), [item])
-
-    async def test_source_message_requires_same_guild_and_actor_read_access(self):
-        channel = NS(permissions_for=Mock(return_value=NS(view_channel=False, read_message_history=True)), fetch_message=AsyncMock())
-        guild = NS(id=1, me=NS(), get_channel_or_thread=Mock(return_value=channel))
-        for url in ('https://evil.test/1', 'https://discord.com/channels/2/3/4', 'https://discord.com/channels/1/3/4'):
-            with self.assertRaises(SecurityError):
-                await collect(guild, NS(), [], url)
-        channel.fetch_message.assert_not_awaited()
-
-    async def test_source_content_and_attachments_are_preserved(self):
-        message = NS(id=4, author=NS(id=7), content='conteúdo da prova', jump_url='https://discord.com/channels/1/3/4', stickers=[], attachments=[])
-        channel = NS(id=3, permissions_for=Mock(return_value=NS(view_channel=True, read_message_history=True)), fetch_message=AsyncMock(return_value=message))
-        guild = NS(id=1, me=NS(), get_channel_or_thread=Mock(return_value=channel))
-        files, _, source = await collect(guild, NS(), [], message.jump_url)
-        self.assertFalse(files)
-        self.assertEqual((source['content'], source['author_id']), ('conteúdo da prova', 7))
+            await collect(guild, [item])
 
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -297,6 +280,10 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({command.qualified_name for command in cog.moderation.commands},
             {'moderacao desmutar', 'moderacao provas', 'moderacao caso', 'moderacao historico', 'moderacao configurar'})
         self.assertTrue(all(command.guild_only for command in cog.__cog_app_commands__))
+        for command in (cog.ban, cog.mute, cog.proofs):
+            parameters = {parameter.name for parameter in command.parameters}
+            self.assertNotIn('mensagem', parameters)
+            self.assertTrue({'prova', 'prova2', 'prova3'} <= parameters)
         view = ConfigView(cog, 9)
         self.assertEqual(len(view.children), 5)
         self.assertEqual({child.key for child in view.children if hasattr(child, 'key')}, {'log_channel_id', 'timeout_removal_channel_id'})

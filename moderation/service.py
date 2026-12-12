@@ -71,7 +71,7 @@ class ModerationService:
             raise SecurityError('Você não está autorizado a banir.' if action in {'ban', 'unban'} else 'Você não está autorizado a aplicar ou remover timeout.')
         return actor, settings
 
-    async def execute(self, guild, actor_id, target_id, action, reason, request_id, attachments=(), message_link=None, delta=None):
+    async def execute(self, guild, actor_id, target_id, action, reason, request_id, attachments=(), delta=None):
         reason = reason_text(reason)
         async with coordinator(self.bot).actor(guild.id, target_id):
             actor, settings = await self.access(guild, actor_id, action)
@@ -84,15 +84,15 @@ class ModerationService:
             else:
                 target = await guild.fetch_member(target_id)
                 target_allowed(guild, actor, target, me, action)
-            files, evidence, source = await collect(guild, actor, attachments, message_link)
-            if action in {'ban', 'timeout'} and settings['require_evidence'] and not (files or source):
-                raise SecurityError('Anexe pelo menos uma prova ou informe o link da mensagem.')
+            files, evidence = await collect(guild, attachments)
+            if action in {'ban', 'timeout'} and settings['require_evidence'] and not files:
+                raise SecurityError('Anexe pelo menos um arquivo de prova.')
             previous = getattr(target, 'timed_out_until', None)
             deadline = discord.utils.utcnow() + delta if delta else None
             if action == 'untimeout' and not target.is_timed_out():
                 raise SecurityError('Este membro não está em timeout.')
             case = await self.repo.claim(guild.id, request_id, actor.id, target_id, action, reason,
-                deadline=deadline, previous=previous, source=source)
+                deadline=deadline, previous=previous)
             if case is None:
                 raise SecurityError('Esta solicitação já foi registrada. Consulte o histórico antes de repetir.')
             try:
@@ -175,7 +175,7 @@ class ModerationService:
         except Exception:
             log.exception('moderation_log_pending case=%s', case['id'])
 
-    async def add_proofs(self, guild, actor_id, case_id, request_id, attachments, message_link=None):
+    async def add_proofs(self, guild, actor_id, case_id, request_id, attachments):
         async with self.case_locks[case_id % len(self.case_locks)]:
             case = await self.repo.get(guild.id, case_id)
             if case is None:
@@ -185,14 +185,14 @@ class ModerationService:
                 raise SecurityError('Aguarde a conclusão da punição antes de complementar as provas.')
             if any(item.get('request_id') == request_id for item in case['evidence']):
                 raise SecurityError('Estas provas já foram registradas.')
-            files, evidence, source = await collect(guild, actor, attachments, message_link)
-            if not files and not source:
-                raise SecurityError('Anexe uma prova ou informe o link de uma mensagem.')
+            files, evidence = await collect(guild, attachments)
+            if not files:
+                raise SecurityError('Anexe pelo menos um arquivo de prova.')
             channel = self.log_channel(guild, settings)
-            proof_case = {**case, 'reason': f'Complemento de provas • caso #{case_id}', 'source': source, 'evidence': evidence}
+            proof_case = {**case, 'reason': f'Complemento de provas • caso #{case_id}', 'source': {}, 'evidence': evidence}
             record = await channel.send(embed=case_embed(proof_case), allowed_mentions=discord.AllowedMentions.none())
             message = await send_proof_files(channel, case_id, files, record)
-            evidence = [dict(item, message_url=message.jump_url, added_by=actor_id, request_id=request_id, source=source) for item in evidence or [{}]]
+            evidence = [dict(item, message_url=message.jump_url, added_by=actor_id, request_id=request_id) for item in evidence]
             await self.repo.add_evidence(guild.id, case_id, evidence, request_id)
             case = await self.repo.get(guild.id, case_id)
             await self._sync_log(guild, case)

@@ -175,11 +175,11 @@ class Moderation(commands.Cog):
         text = str(error) if isinstance(error, SecurityError) else 'Operação incompleta. Consulte o histórico antes de repetir; confira banco, permissões e hierarquia.'
         await respond(interaction, text, error=True)
 
-    async def run_action(self, interaction, target_id, action, reason, proofs=(), message=None, delta=None):
+    async def run_action(self, interaction, target_id, action, reason, proofs=(), delta=None):
         if not await acknowledge(interaction):
             return
         case = await self.service.execute(interaction.guild, interaction.user.id, target_id, action, reason,
-            f'interaction:{interaction.id}', proofs, message, delta)
+            f'interaction:{interaction.id}', proofs, delta=delta)
         await respond(interaction, f'Caso **#{case["id"]}** • {LABELS[action]}\n**{STATUSES[case["status"]]}**',
             error=case['status'] in {'failed', 'uncertain'})
 
@@ -196,15 +196,15 @@ class Moderation(commands.Cog):
     @app_commands.command(name='banir', description='Banir um membro, preservando motivo e provas antes da ação')
     @app_commands.guild_only()
     async def ban(self, interaction: discord.Interaction, membro: discord.Member, motivo: str,
-                  prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None, mensagem: str = None):
-        await self.run_action(interaction, membro.id, 'ban', motivo, (prova, prova2, prova3), mensagem)
+                  prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None):
+        await self.run_action(interaction, membro.id, 'ban', motivo, (prova, prova2, prova3))
 
     @app_commands.command(name='mutar', description='Aplicar timeout de 1 minuto a 28 dias com provas')
     @app_commands.guild_only()
-    @app_commands.describe(duracao='Exemplos: 10m, 2h ou 7d', mensagem='Link de uma mensagem deste servidor para preservar como prova')
+    @app_commands.describe(duracao='Exemplos: 10m, 2h ou 7d')
     async def mute(self, interaction: discord.Interaction, membro: discord.Member, duracao: str, motivo: str,
-                   prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None, mensagem: str = None):
-        await self.run_action(interaction, membro.id, 'timeout', motivo, (prova, prova2, prova3), mensagem, duration(duracao))
+                   prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None):
+        await self.run_action(interaction, membro.id, 'timeout', motivo, (prova, prova2, prova3), delta=duration(duracao))
 
     @moderation.command(name='desmutar', description='Remover o timeout de um membro e registrar o motivo')
     async def unmute(self, interaction: discord.Interaction, membro: discord.Member, motivo: str):
@@ -217,11 +217,11 @@ class Moderation(commands.Cog):
 
     @moderation.command(name='provas', description='Anexar novas provas a um caso existente')
     async def proofs(self, interaction: discord.Interaction, caso: app_commands.Range[int, 1],
-                     prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None, mensagem: str = None):
+                     prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None):
         if not await acknowledge(interaction):
             return
         await self.service.add_proofs(interaction.guild, interaction.user.id, caso, f'proof:{interaction.id}',
-            (prova, prova2, prova3), mensagem)
+            (prova, prova2, prova3))
         await respond(interaction, f'Provas adicionadas ao caso **#{caso}** e preservadas no canal privado de registros.')
 
     @moderation.command(name='caso', description='Consultar um caso e os registros de provas')
