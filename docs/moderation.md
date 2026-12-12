@@ -17,10 +17,10 @@ Somente proprietários do Security alteram a configuração. Administradores nã
 
 | Comando | Uso |
 | --- | --- |
-| `/moderacao banir` | Membro, motivo e até três arquivos de prova e/ou link de mensagem |
-| `/moderacao mutar` | Membro, duração, motivo e provas; duração como `10m`, `2h` ou `7d` |
+| `/banir` | Membro, motivo e até três arquivos de prova e/ou link de mensagem |
+| `/mutar` | Membro, duração, motivo e provas; duração como `10m`, `2h` ou `7d` |
 | `/moderacao desmutar` | Membro e motivo para remover o timeout |
-| `/moderacao desbanir` | ID numérico do usuário e motivo para remover o banimento |
+| `/desbanir` | ID numérico do usuário e motivo para remover o banimento |
 | `/moderacao provas` | Número do caso e arquivos/link adicionais; também atende casos originados na auditoria |
 | `/moderacao caso` | Consulta do caso, resultado e links para os registros de provas |
 | `/moderacao historico` | Dez casos recentes de um usuário, pelo ID, filtrados pelas permissões de quem consulta |

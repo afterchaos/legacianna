@@ -293,7 +293,10 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_commands_and_configuration_panel_ownership(self):
         cog = Moderation(NS())
         self.assertEqual({command.name for command in cog.__cog_app_commands__},
-            {'banir', 'desbanir', 'mutar', 'desmutar', 'provas', 'caso', 'historico', 'configurar'})
+            {'banir', 'desbanir', 'mutar', 'moderacao'})
+        self.assertEqual({command.qualified_name for command in cog.moderation.commands},
+            {'moderacao desmutar', 'moderacao provas', 'moderacao caso', 'moderacao historico', 'moderacao configurar'})
+        self.assertTrue(all(command.guild_only for command in cog.__cog_app_commands__))
         view = ConfigView(cog, 9)
         self.assertEqual(len(view.children), 5)
         self.assertEqual({child.key for child in view.children if hasattr(child, 'key')}, {'log_channel_id', 'timeout_removal_channel_id'})

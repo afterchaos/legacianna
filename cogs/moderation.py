@@ -134,8 +134,9 @@ class ConfigView(discord.ui.View):
         await interaction.response.send_modal(ConfigModal(self, await self.cog.repo.settings(interaction.guild.id)))
 
 
-@app_commands.guild_only()
-class Moderation(commands.GroupCog, group_name='moderacao', group_description='Punições, provas e histórico de moderação'):
+class Moderation(commands.Cog):
+    moderation = app_commands.Group(name='moderacao', description='Provas, histórico e configurações de moderação', guild_only=True)
+
     def __init__(self, bot):
         self.bot = bot
         self.repo = ModerationRepository()
@@ -182,7 +183,7 @@ class Moderation(commands.GroupCog, group_name='moderacao', group_description='P
         await respond(interaction, f'Caso **#{case["id"]}** • {LABELS[action]}\n**{STATUSES[case["status"]]}**',
             error=case['status'] in {'failed', 'uncertain'})
 
-    @app_commands.command(name='configurar', description='Configurar cargos autorizados, usuários, logs e provas')
+    @moderation.command(name='configurar', description='Configurar cargos autorizados, usuários, logs e provas')
     async def configure(self, interaction: discord.Interaction):
         if not is_security_owner(interaction.guild, interaction.user.id):
             raise SecurityError('Somente proprietários do Security podem configurar a moderação.')
@@ -193,25 +194,28 @@ class Moderation(commands.GroupCog, group_name='moderacao', group_description='P
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name='banir', description='Banir um membro, preservando motivo e provas antes da ação')
+    @app_commands.guild_only()
     async def ban(self, interaction: discord.Interaction, membro: discord.Member, motivo: str,
                   prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None, mensagem: str = None):
         await self.run_action(interaction, membro.id, 'ban', motivo, (prova, prova2, prova3), mensagem)
 
     @app_commands.command(name='mutar', description='Aplicar timeout de 1 minuto a 28 dias com provas')
+    @app_commands.guild_only()
     @app_commands.describe(duracao='Exemplos: 10m, 2h ou 7d', mensagem='Link de uma mensagem deste servidor para preservar como prova')
     async def mute(self, interaction: discord.Interaction, membro: discord.Member, duracao: str, motivo: str,
                    prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None, mensagem: str = None):
         await self.run_action(interaction, membro.id, 'timeout', motivo, (prova, prova2, prova3), mensagem, duration(duracao))
 
-    @app_commands.command(name='desmutar', description='Remover o timeout de um membro e registrar o motivo')
+    @moderation.command(name='desmutar', description='Remover o timeout de um membro e registrar o motivo')
     async def unmute(self, interaction: discord.Interaction, membro: discord.Member, motivo: str):
         await self.run_action(interaction, membro.id, 'untimeout', motivo)
 
     @app_commands.command(name='desbanir', description='Remover um banimento pelo ID do usuário')
+    @app_commands.guild_only()
     async def unban(self, interaction: discord.Interaction, membro_id: str, motivo: str):
         await self.run_action(interaction, self.user_id(membro_id), 'unban', motivo)
 
-    @app_commands.command(name='provas', description='Anexar novas provas a um caso existente')
+    @moderation.command(name='provas', description='Anexar novas provas a um caso existente')
     async def proofs(self, interaction: discord.Interaction, caso: app_commands.Range[int, 1],
                      prova: discord.Attachment = None, prova2: discord.Attachment = None, prova3: discord.Attachment = None, mensagem: str = None):
         if not await acknowledge(interaction):
@@ -220,7 +224,7 @@ class Moderation(commands.GroupCog, group_name='moderacao', group_description='P
             (prova, prova2, prova3), mensagem)
         await respond(interaction, f'Provas adicionadas ao caso **#{caso}** e preservadas no canal privado de registros.')
 
-    @app_commands.command(name='caso', description='Consultar um caso e os registros de provas')
+    @moderation.command(name='caso', description='Consultar um caso e os registros de provas')
     async def case(self, interaction: discord.Interaction, numero: app_commands.Range[int, 1]):
         if not await acknowledge(interaction):
             return
@@ -237,7 +241,7 @@ class Moderation(commands.GroupCog, group_name='moderacao', group_description='P
         except ValueError:
             raise SecurityError('Informe o ID numérico do usuário.') from None
 
-    @app_commands.command(name='historico', description='Consultar os dez casos mais recentes de um usuário pelo ID')
+    @moderation.command(name='historico', description='Consultar os dez casos mais recentes de um usuário pelo ID')
     async def history(self, interaction: discord.Interaction, membro_id: str):
         if not await acknowledge(interaction):
             return
