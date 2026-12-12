@@ -150,6 +150,8 @@ class MediaService(AutomodService):
             if outcome is None:
                 return
             result, kind, digest = outcome
+            if not result.review and hasattr(self.bot, 'dispatch'):
+                self.bot.dispatch('xp_message_rejected', message.guild.id, message.id)
             if result.category == 'partial':
                 return
             review_only = result.review

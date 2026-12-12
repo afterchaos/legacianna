@@ -20,6 +20,9 @@ Para instalar as dependências:
 O ponto de entrada é `main.py`. As configurações ficam em `config.py`, e as
 credenciais ficam no `.env`. Mantenha somente uma instância com o mesmo token.
 
+O sistema de níveis e XP é configurado por `/xp configurar`. Para ativação,
+arte do `/rank`, recompensas e testes, veja [docs/levels.md](docs/levels.md).
+
 ## Comandos de segurança
 
 | Comando | Uso |

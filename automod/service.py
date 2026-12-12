@@ -105,6 +105,10 @@ class AutomodService:
         finding = await self.analyze(message, settings, edited=edited)
         if finding is None:
             return
+        if finding.source != 'review' and hasattr(self.bot, 'dispatch'):
+            targets = self.spam.cleanup_targets(message.guild.id, message.author.id, message.id, finding.reason)
+            for _, message_id in set(targets + [(message.channel.id, message.id)]):
+                self.bot.dispatch('xp_message_rejected', message.guild.id, message_id)
         if finding.source == 'review':
             settings = {**settings, 'observe': True}
         if self.continue_burst(message, finding, settings):
@@ -163,6 +167,8 @@ class AutomodService:
             mention_everyone=getattr(message, 'mention_everyone', None), sticker_only=sticker_only(message))
         if spam is None:
             return False
+        if hasattr(self.bot, 'dispatch'):
+            self.bot.dispatch('xp_message_rejected', message.guild.id, message.id)
         content = content_finding(without_links(message.content), settings)
         if content and content.severity != 'light' and content.source != 'review':
             return False
