@@ -9,7 +9,7 @@ import discord
 from cogs.moderation import ConfigView, Moderation
 from moderation.evidence import MAX_FILE_BYTES, collect
 from moderation.rules import DEFAULTS, authorized, duration, target_allowed, validate
-from moderation.service import ModerationService, proof_embeds
+from moderation.service import ModerationService
 from security.policy import SecurityError
 
 
@@ -124,37 +124,34 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_timeout_uploads_evidence_before_punishment_and_records_ids(self):
         order = []
         async def send(**kwargs):
-            order.append('proof')
+            order.append('photos' if 'files' in kwargs else 'embed')
             return self.proof_log
         async def timeout(*args, **kwargs):
             order.append('timeout')
         self.channel.send.side_effect = send
         self.target.timeout.side_effect = timeout
         case = await self.execute()
-        self.assertEqual(order, ['proof', 'timeout'])
+        self.assertEqual(order, ['embed', 'photos', 'timeout'])
         self.assertEqual(case['status'], 'applied')
         stored = self.repo.set_log.await_args.args[3][0]
         self.assertEqual((stored['filename'], stored['message_url'], stored['added_by']), ('print.png', self.proof_log.jump_url, 2))
         self.repo.synced.assert_awaited_once_with(1)
         self.assertIsNotNone(self.target.timeout.await_args.args[0])
-        sent = self.channel.send.await_args.kwargs['embeds']
-        updated = self.proof_log.edit.await_args.kwargs['embeds']
-        self.assertEqual(sent[0].title, 'Caso #1 • Timeout')
-        self.assertEqual(sent[1].image.url, 'attachment://prova-1.png')
-        self.assertEqual(updated[1].image.url, 'attachment://prova-1.png')
+        sent = self.channel.send.await_args_list
+        self.assertEqual(sent[0].kwargs['embed'].title, 'Caso #1 • Timeout')
+        self.assertNotIn('files', sent[0].kwargs)
+        self.assertEqual(sent[1].kwargs['files'][0].filename, 'prova-1.png')
+        self.assertNotIn('embed', sent[1].kwargs)
+        self.assertNotIn('embeds', sent[1].kwargs)
+        self.assertIsNone(self.proof_log.edit.await_args.kwargs['embed'].image.url)
 
-    async def test_photos_follow_case_embed_and_only_reference_their_own_message(self):
-        evidence = [dict(stored_filename='prova-1.png'), dict(stored_filename='prova-2.jpg'),
-            dict(stored_filename='prova-3.pdf')]
-        cards = proof_embeds({**self.case, 'evidence': evidence})
-        self.assertEqual(len(cards), 3)
-        self.assertIsNone(cards[0].image.url)
-        self.assertEqual([card.image.url for card in cards[1:]], ['attachment://prova-1.png', 'attachment://prova-2.jpg'])
-        evidence[0]['message_url'] = self.proof_log.jump_url
-        evidence[1]['message_url'] = 'https://discord.com/channels/1/5/200'
-        cards = proof_embeds({**self.case, 'evidence': evidence}, self.proof_log.jump_url)
-        self.assertEqual(len(cards), 2)
-        self.assertEqual(cards[1].image.url, 'attachment://prova-1.png')
+    async def test_photo_upload_failure_blocks_punishment_and_keeps_case_log(self):
+        self.channel.send.side_effect = [self.proof_log, OSError('Falha ao enviar foto')]
+        with self.assertRaises(SecurityError):
+            await self.execute()
+        self.target.timeout.assert_not_awaited()
+        self.assertEqual(self.case['status'], 'failed')
+        self.assertEqual(self.case['log_message_id'], self.proof_log.id)
 
     async def test_missing_proof_does_not_claim_or_punish(self):
         with self.assertRaises(SecurityError):
@@ -228,6 +225,11 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.case['evidence'][0]['request_id'], 'proof:2')
         self.assertEqual(self.case['evidence'][0]['message_url'], self.proof_log.jump_url)
         self.assertEqual(self.case['evidence'][0]['added_by'], 2)
+        sent = self.channel.send.await_args_list
+        self.assertIn('embed', sent[0].kwargs)
+        self.assertIn('files', sent[1].kwargs)
+        self.assertNotIn('embed', sent[1].kwargs)
+        self.assertNotIn('embeds', sent[1].kwargs)
         self.guild.ban.assert_not_awaited()
         self.target.timeout.assert_not_awaited()
 
