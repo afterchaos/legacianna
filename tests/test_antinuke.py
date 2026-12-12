@@ -229,6 +229,71 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service.process(self.event)
         self.service.containment.apply.assert_awaited_once()
 
+    async def test_failed_inviter_containment_still_expels_the_added_bot(self):
+        self.settings['kick_bots'] = True
+        self.repo.recent.return_value = events('bot_add', 1)
+        self.event = entry('bot_add', guild=self.guild, target=100)
+        self.service.containment.apply.side_effect = OSError('Não foi possível retirar os cargos')
+        self.service.effect = AsyncMock(return_value=True)
+        await self.service.process(self.event)
+        self.service.effect.assert_awaited_once_with(self.guild, 2, 42, 'kick', 100)
+        result = self.repo.finish.await_args.args[2]
+        self.assertEqual(result['kicked_bots'], [100])
+        self.assertEqual(self.repo.finish.await_args.args[1], 'partial')
+
+    async def test_new_bot_during_incident_cooldown_is_not_ignored(self):
+        self.settings['kick_bots'] = True
+        self.service.effect = AsyncMock(return_value=True)
+        await self.service.process(self.event)
+        self.repo.recent.return_value = events('bot_add', 1)
+        self.event = entry('bot_add', guild=self.guild, target=100, number=2)
+        await self.service.process(self.event)
+        self.service.containment.apply.assert_awaited_once()
+        self.repo.incident.assert_awaited_once()
+        self.service.effect.assert_awaited_once_with(self.guild, 2, 42, 'kick', 100)
+        self.assertEqual(self.service.notify.await_args.kwargs['fields'], [('Bots expulsos', '100', False)])
+
+    async def test_each_unauthorized_bot_is_processed_even_if_another_kick_fails(self):
+        self.settings['kick_bots'] = True
+        self.repo.recent.return_value = events('bot_add', 2)
+        self.event = entry('bot_add', guild=self.guild, target=101)
+        self.service.effect = AsyncMock(side_effect=[SecurityError('Hierarquia insuficiente'), True])
+        await self.service.process(self.event)
+        self.assertEqual([call.args[-1] for call in self.service.effect.await_args_list], [100, 101])
+        result = self.repo.finish.await_args.args[2]
+        self.assertEqual((result['failed_bots'], result['kicked_bots']), ([100], [101]))
+        self.assertEqual(self.repo.finish.await_args.args[1], 'partial')
+
+    async def test_subsequent_bot_add_does_not_retry_bots_already_processed(self):
+        self.settings['kick_bots'] = True
+        self.service.effect = AsyncMock(return_value=True)
+        self.repo.recent.return_value = events('bot_add', 1)
+        self.event = entry('bot_add', guild=self.guild, target=100)
+        await self.service.process(self.event)
+        self.repo.recent.return_value = events('bot_add', 2)
+        self.event = entry('bot_add', guild=self.guild, target=101, number=2)
+        await self.service.process(self.event)
+        self.assertEqual([call.args[-1] for call in self.service.effect.await_args_list], [100, 101])
+        self.service.containment.apply.assert_awaited_once()
+
+    async def test_authorized_and_maintenance_bot_additions_are_not_kicked(self):
+        self.settings['kick_bots'] = True
+        self.repo.recent.return_value = events('channel_delete', 3) + events('bot_add', 1, authorized=True) + events('bot_add', 1, maintenance=True)
+        self.service.effect = AsyncMock()
+        await self.service.process(self.event)
+        self.service.effect.assert_not_awaited()
+
+    async def test_bot_kick_setting_and_observation_are_respected(self):
+        self.repo.recent.return_value = events('bot_add', 1)
+        self.event = entry('bot_add', guild=self.guild, target=100)
+        self.service.effect = AsyncMock()
+        await self.service.process(self.event)
+        self.service.effect.assert_not_awaited()
+        self.settings.update(kick_bots=True, observe=True)
+        self.event.id = 2
+        await self.service.process(self.event)
+        self.service.effect.assert_not_awaited()
+
     async def test_protected_role_requires_existing_per_user_permission(self):
         self.event=entry('role_update',guild=self.guild)
         self.event.after=NS(permissions=discord.Permissions(8))

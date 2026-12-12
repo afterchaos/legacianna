@@ -104,6 +104,12 @@ class AntiNukeService:
             critical = decision.lockdown and settings['lockdown'] and not observed
             if monotonic()-last < 5 and not (critical and not already_critical):
                 await self.repo.attach(guild.id,actor,previous)
+                if not observed and action == 'bot_add' and target:
+                    bots = await self.kick_added_bots(guild, settings, actor, previous,
+                        [row for row in rows if row['target_id'] == target])
+                    if bots:
+                        await self.notify(guild, settings, 'AntiNuke • bots adicionados ao incidente',
+                            f'Incidente #{previous} • autor `{actor}`.', fields=self.bot_fields(bots))
                 return
             number = await self.repo.incident(guild.id, actor, observed, dict(actions=decision.actions,
                 count=decision.count, targets=decision.targets, mixed=decision.mixed, audit_id=entry.id,
@@ -133,8 +139,6 @@ class AntiNukeService:
                 if containment_state.get('containment_report'):
                     result['containment'] = containment_state['containment_report']
                 result['powers_removed'] = bool(contained and not contained[1].value & SENSITIVE_MASK)
-                if settings['kick_bots'] and action == 'bot_add' and target:
-                    result['bot_kicked'] = await self.effect(guild, actor, number, 'kick', target)
                 if settings['delete_webhooks']:
                     for row in rows:
                         if row['action'] == 'webhook_create' and not row['authorized'] and not row['maintenance'] and row['target_id']:
@@ -144,6 +148,8 @@ class AntiNukeService:
             except Exception as error:
                 result['error'] = type(error).__name__
                 await self.failure(guild, settings, f'Incidente #{number}', error)
+            # Removing the inviter's powers and expelling each added bot are independent.
+            result.update(await self.kick_added_bots(guild, settings, actor, number, rows))
             # Failure to fetch/contain the actor must not suppress the independent lockdown.
             if settings['lockdown'] and decision.lockdown:
                 try:
@@ -152,7 +158,8 @@ class AntiNukeService:
                 except Exception as error:
                     result['lockdown_error'] = type(error).__name__
                     await self.failure(guild, settings, 'Lockdown compartilhado', error)
-            complete = bool((result.get('powers_removed') or result.get('banned')) and not result.get('error') and not result.get('lockdown_error'))
+            complete = bool((result.get('powers_removed') or result.get('banned')) and not result.get('error') and not result.get('lockdown_error')
+                            and not result.get('failed_bots') and not result.get('unverified_bots'))
             await self.repo.finish(number, 'contained' if complete else 'partial', result)
             measures = []
             report = result.get('containment', {})
@@ -163,7 +170,11 @@ class AntiNukeService:
             if result.get('powers_removed'):
                 measures.append('Autor sem permissões perigosas após a verificação.')
             if result.get('bot_kicked'):
-                measures.append('Bot não autorizado expulso.')
+                measures.append('Bots não autorizados expulsos: ' + ', '.join(map(str, result['kicked_bots'])))
+            if result.get('failed_bots') or result.get('unverified_bots'):
+                measures.append('Expulsão de bots incompleta; confira os registros de falha e a hierarquia.')
+            if any(row['action'] == 'bot_add' for row in rows) and not settings['kick_bots']:
+                measures.append('Expulsão de bots desativada na configuração.')
             if result.get('banned'):
                 measures.append('Autor banido.')
             if result.get('error'):
@@ -174,6 +185,33 @@ class AntiNukeService:
                         ('Medidas verificadas', '\n'.join(measures) or 'Nenhuma medida confirmada; revisão necessária.', False),
                         ('Emergência do servidor','Acionada por ataque em massa' if result.get('lockdown') else 'Falha ao aplicar; revisão necessária' if result.get('lockdown_error') else 'Desativada na configuração' if not settings['lockdown'] else 'Não acionada: contenção individual',False),
                         ('Estado','Contido' if complete else 'Parcial: revisão necessária',False)])
+
+    @staticmethod
+    def bot_fields(result):
+        return [(label, ', '.join(map(str, result[key])), False) for key, label in
+            [('kicked_bots', 'Bots expulsos'), ('absent_bots', 'Bots não encontrados no servidor'),
+             ('failed_bots', 'Falha ao expulsar'), ('unverified_bots', 'Expulsão já registrada; confira o resultado')]
+            if result.get(key)]
+
+    async def kick_added_bots(self, guild, settings, actor, incident, rows):
+        if not settings['kick_bots']:
+            return {}
+        targets = sorted({row['target_id'] for row in rows if row['action'] == 'bot_add' and row['target_id']
+            and not row['authorized'] and not row.get('maintenance', False)})
+        if not targets:
+            return {}
+        result = dict(kicked_bots=[], absent_bots=[], failed_bots=[], unverified_bots=[])
+        for target_id in targets:
+            try:
+                applied = await self.effect(guild, actor, incident, 'kick', target_id)
+                result['kicked_bots' if applied else 'unverified_bots'].append(target_id)
+            except discord.NotFound:
+                result['absent_bots'].append(target_id)
+            except Exception as error:
+                result['failed_bots'].append(target_id)
+                await self.failure(guild, settings, f'Expulsar bot {target_id} • incidente #{incident}', error)
+        result['bot_kicked'] = bool(result['kicked_bots'])
+        return result
 
     async def effect(self, guild, actor, incident, operation, target_id):
         """Persist intent before optional API operations. Uncertain effects require manual review."""

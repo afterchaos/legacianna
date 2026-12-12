@@ -13,6 +13,8 @@ As capacidades antes apresentadas como AntiNuke fazem parte da central de segura
 
 O detector administrativo mantém limites por autor e ação, correlação de ações mistas, autorização por categoria e manutenção temporária. A mesma tabela `trusted_users` e as autorizações de `role_permissions` continuam sendo usadas. Contas confiáveis continuam monitoradas. Auditoria sem autoria segura não provoca punição arbitrária.
 
+Para conter convites de bots sem autorização, a proteção administrativa precisa estar no modo **Protegendo**, com **Retirar poderes perigosos** e **Expulsar bots adicionados sem autorização** ativados. A expulsão vem desativada por padrão. O bot precisa de Gerenciar cargos, Expulsar membros e Ver registro de auditoria, com seu cargo acima do responsável e do bot convidado. A retirada afeta cargos com permissões perigosas; cargos comuns permanecem. Proprietários do Security são isentos, e convites explicitamente autorizados ou em manutenção não provocam a expulsão automática. Uma falha ao retirar poderes não impede a tentativa independente de expulsar o bot; novos bots também são tratados durante a janela de contenção do mesmo responsável. As limitações e falhas ficam nos registros.
+
 ## Arquivos canônicos
 
 | Caminho | Responsabilidade |
