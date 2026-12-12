@@ -108,6 +108,19 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
         await self.service.notify(interaction.guild,settings,'AntiNuke • configuração alterada',f'Administrador `{interaction.user.id}` • {changes}')
         await respond(interaction,'Configuração salva. Consulte /seguranca status ou volte ao painel.')
 
+    async def enable_bot_protection(self, interaction):
+        await self.access(interaction, change=True)
+        from protection.configuration import ProtectionConfiguration
+        async with self.service.locks[interaction.guild.id % 64]:
+            await ProtectionConfiguration(self.bot).update(interaction.guild, interaction.user, {
+                'cargos': {'enabled': True, 'observe': False},
+                'antinuke': {'enabled': True, 'observe': False, 'remove_powers': True, 'kick_bots': True},
+            }, mode_change=True)
+        settings = await self.repo.settings(interaction.guild.id)
+        await self.service.notify(interaction.guild, settings, 'Proteção administrativa • contenção de bots ativada',
+            f'Ativada por `{interaction.user.id}`. Retirada de poderes e expulsão de bots não autorizados habilitadas; modo Protegendo.')
+        await respond(interaction, 'Proteção administrativa e cargos em **Protegendo**, com retirada de poderes e expulsão de bots não autorizados ativadas.')
+
     @commands.Cog.listener()
     async def on_audit_log_entry_create(self,entry):
         self.restore_engine.audit(entry)

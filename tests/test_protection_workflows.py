@@ -1,5 +1,6 @@
 """One set of modes and explicit recovery sources across the public entry points."""
 import copy
+import asyncio
 import unittest
 import weakref
 from types import SimpleNamespace as NS
@@ -35,6 +36,20 @@ class UnifiedConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.nuke.validate_activation.call_args.kwargs['role_settings']['enabled'])
         self.assertNotIn(10, self.nuke.repo.cache)
         self.assertTrue(any('antinuke_settings' in call.args[0] for call in self.fixture.connection.execute.call_args_list))
+
+    async def test_bot_protection_shortcut_enables_enforcement_and_required_actions_together(self):
+        from cogs.security_administration import AntiNuke
+        self.nuke.bot = self.config.bot
+        self.nuke.service = NS(locks=[asyncio.Lock() for _ in range(64)], notify=AsyncMock())
+        interaction = NS(guild=self.fixture.guild, user=self.fixture.actor)
+        with patch('cogs.security_administration.respond', AsyncMock()), patch.object(type(self.config), 'update', new=AsyncMock()) as update:
+            await AntiNuke.enable_bot_protection(self.nuke, interaction)
+        self.nuke.access.assert_awaited_once_with(interaction, change=True)
+        self.assertEqual(update.await_args.args[2], {
+            'cargos': {'enabled': True, 'observe': False},
+            'antinuke': {'enabled': True, 'observe': False, 'remove_powers': True, 'kick_bots': True},
+        })
+        self.assertTrue(update.await_args.kwargs['mode_change'])
 
     async def test_failed_nuke_validation_does_not_partially_enable_other_modules(self):
         self.nuke.validate_activation.side_effect = SecurityError('Insufficient permissions')

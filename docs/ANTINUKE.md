@@ -17,6 +17,8 @@ Para conter convites de bots sem autorização, a proteção administrativa prec
 
 ## Arquivos canônicos
 
+Se o registro indicar **detecção em observação**, a ocorrência não executou retirada de cargos nem expulsão. Em `/seguranca painel` → Proteção → Ajustar proteção administrativa, o botão **Ativar contenção de bots** permite revisar e ativar, em uma única alteração validada, o modo Protegendo para cargos e proteção administrativa, a retirada de poderes e a expulsão de bots não autorizados. O modo de observação continua sem punições até essa ativação explícita.
+
 | Caminho | Responsabilidade |
 | --- | --- |
 | `cogs/seguranca.py` | Única entrada pública de segurança |

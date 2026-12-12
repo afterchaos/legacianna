@@ -8,6 +8,7 @@ O módulo `cogs.moderation` adiciona banimento, timeout nativo do Discord, rever
 2. Sincronize os comandos pelo procedimento já usado no servidor.
 3. Abra `/moderacao configurar` como dono do servidor ou proprietário definido em `SECURITY_OWNER_IDS`.
 4. Selecione primeiro um canal **privado** de logs. O bot precisa de Ver canal, Enviar mensagens, Inserir links e Anexar arquivos. Depois escolha separadamente os cargos que podem banir e os que podem mutar.
+   O segundo seletor define o canal privado de **remoção de timeout**, que precisa ser diferente do arquivo de provas. Remoções pelo comando ou pela auditoria usam esse destino; anexos e complementos de provas continuam no arquivo. A opção JSON é `timeout_removal_channel_id`. Sem configuração, instalações existentes mantêm o destino anterior até escolher o novo canal. Não é necessária nova migration.
 5. Conceda ao bot **Banir membros**, **Moderar membros** e **Ver registro de auditoria**. O cargo do bot deve estar acima dos alvos. Ver auditoria permite registrar também ações realizadas diretamente no Discord ou por outros módulos/bots.
 
 Somente proprietários do Security alteram a configuração. Administradores não recebem acesso automático aos comandos de punição: precisam de um cargo ou usuário explicitamente autorizado, exceto os proprietários. As permissões delegadas no bot não alteram os cargos/permissões nativos do Discord.

@@ -122,7 +122,9 @@ class AntiNukeService:
             if observed:
                 await self.repo.finish(number, 'observed', {})
                 await self.notify(guild, settings, 'AntiNuke • detecção em observação',
-                    f'Incidente #{number} • autor `{actor}` • {", ".join(decision.actions)}. Nenhuma contenção aplicada.')
+                    f'Incidente #{number} • autor `{actor}` • {", ".join(decision.actions)}. Nenhuma contenção aplicada. '
+                    'A proteção está em Somente observar. Para retirar poderes e expulsar bots, abra '
+                    '/seguranca painel → Proteção → Ajustar proteção administrativa → Ativar contenção de bots.')
                 return
             result = {}
             containment_state = {'incident_id': f'antinuke-{number}'}

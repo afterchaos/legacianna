@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 
-from cogs.moderation import ConfigView, Moderation
+from cogs.moderation import ConfigView, Moderation, save_settings
 from moderation.evidence import MAX_FILE_BYTES, collect
 from moderation.rules import DEFAULTS, authorized, duration, target_allowed, validate
 from moderation.service import ModerationService
@@ -38,7 +38,7 @@ class RulesTests(unittest.TestCase):
                 duration(value)
 
     def test_settings_reject_wrong_types_and_unknown_fields(self):
-        for changes in ({'require_evidence': 1}, {'ban_roles': ['10']}, {'log_channel_id': -1}, {'unknown': True}):
+        for changes in ({'require_evidence': 1}, {'ban_roles': ['10']}, {'log_channel_id': -1}, {'timeout_removal_channel_id': -1}, {'unknown': True}):
             with self.subTest(changes=changes), self.assertRaises(SecurityError):
                 validate(changes)
         self.assertEqual(validate({'ban_users': [2], 'mute_roles': []}), {'ban_users': [2], 'mute_roles': []})
@@ -203,6 +203,29 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.target.timeout.assert_awaited_once()
         self.assertIsNone(self.target.timeout.await_args.args[0])
 
+    async def test_timeout_removal_has_its_own_channel_and_proofs_stay_in_archive(self):
+        removals = NS(id=6, send=AsyncMock(return_value=NS(id=101, jump_url='https://discord.com/channels/1/6/101')),
+            get_partial_message=Mock(return_value=self.proof_log), permissions_for=Mock(return_value=NS(attach_files=False)))
+        self.settings['timeout_removal_channel_id'] = 6
+        self.guild.get_channel.side_effect = lambda channel_id: removals if channel_id == 6 else self.channel
+        case = await self.execute('untimeout', proofs=False)
+        self.assertEqual(case['log_channel_id'], 6)
+        removals.send.assert_awaited_once()
+        self.channel.send.assert_not_awaited()
+        await self.service.add_proofs(self.guild, 2, 1, 'proof:2', [self.proof])
+        self.assertEqual(self.channel.send.await_count, 2)
+        self.assertEqual(removals.send.await_count, 1)
+
+    async def test_native_timeout_removal_log_uses_the_separate_destination(self):
+        self.settings['timeout_removal_channel_id'] = 6
+        removals = NS(id=6, send=AsyncMock(return_value=self.proof_log), permissions_for=Mock(return_value=NS(attach_files=False)))
+        self.guild.get_channel.side_effect = lambda channel_id: removals if channel_id == 6 else self.channel
+        case = {**self.case, 'action': 'untimeout', 'status': 'applied'}
+        self.repo.get.return_value = case
+        await self.service.sync_log(self.guild, case)
+        removals.send.assert_awaited_once()
+        self.channel.send.assert_not_awaited()
+
     async def test_private_log_channel_is_required(self):
         with patch('moderation.service.private_log_channel', return_value=False), self.assertRaises(SecurityError):
             await self.execute('ban')
@@ -272,7 +295,18 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({command.name for command in cog.__cog_app_commands__},
             {'banir', 'desbanir', 'mutar', 'desmutar', 'provas', 'caso', 'historico', 'configurar'})
         view = ConfigView(cog, 9)
-        self.assertEqual(len(view.children), 4)
+        self.assertEqual(len(view.children), 5)
+        self.assertEqual({child.key for child in view.children if hasattr(child, 'key')}, {'log_channel_id', 'timeout_removal_channel_id'})
         with patch('cogs.moderation.respond', AsyncMock()), patch('config.SECURITY_OWNER_IDS', []):
             self.assertFalse(await view.interaction_check(NS(user=NS(id=2), guild=NS(owner_id=9))))
             self.assertTrue(await view.interaction_check(NS(user=NS(id=9), guild=NS(owner_id=9))))
+
+    async def test_removal_destination_must_differ_from_evidence_archive(self):
+        cog = Moderation(NS())
+        cog.repo.settings = AsyncMock(return_value=copy.deepcopy(DEFAULTS))
+        cog.repo.update = AsyncMock()
+        cog.service.log_channel = Mock()
+        interaction = NS(guild=NS(id=1, owner_id=9), user=NS(id=9))
+        with self.assertRaises(SecurityError):
+            await save_settings(cog, interaction, {'log_channel_id': 5, 'timeout_removal_channel_id': 5})
+        cog.repo.update.assert_not_awaited()

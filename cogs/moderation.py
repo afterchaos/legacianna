@@ -20,6 +20,8 @@ def config_embed(settings):
         description='Defina quem pode banir e quem pode aplicar timeout. Proprietários do Security mantêm acesso.')
     channel_id = settings['log_channel_id']
     card.add_field(name='Canal privado de registros', value=f'<#{channel_id}>' if channel_id else 'Não configurado', inline=False)
+    removal_channel = settings.get('timeout_removal_channel_id')
+    card.add_field(name='Remoções de timeout', value=f'<#{removal_channel}>' if removal_channel else 'Usando o canal de registros; selecione outro abaixo.', inline=False)
     for kind, label in (('ban', 'Banir e desbanir'), ('mute', 'Mutar e desmutar')):
         roles = ' '.join(f'<@&{role_id}>' for role_id in settings[f'{kind}_roles']) or 'Nenhum cargo'
         users = ' '.join(f'<@{user_id}>' for user_id in settings[f'{kind}_users']) or 'Nenhum usuário adicional'
@@ -36,6 +38,10 @@ async def save_settings(cog, interaction, changes):
     changes = validate(changes)
     settings = {**await cog.repo.settings(interaction.guild.id, fresh=True), **changes}
     channel = cog.service.log_channel(interaction.guild, settings)
+    if settings.get('timeout_removal_channel_id'):
+        if settings['timeout_removal_channel_id'] == settings['log_channel_id']:
+            raise SecurityError('Escolha um canal de remoções de timeout diferente do arquivo de provas.')
+        cog.service.log_channel(interaction.guild, settings, 'untimeout')
     for kind in ('ban', 'mute'):
         for role_id in settings[f'{kind}_roles']:
             role = interaction.guild.get_role(role_id)
@@ -90,14 +96,16 @@ class PermissionSelect(discord.ui.RoleSelect):
 
 
 class LogChannelSelect(discord.ui.ChannelSelect):
-    def __init__(self, panel):
+    def __init__(self, panel, *, removals=False):
         self.panel = panel
-        super().__init__(placeholder='Canal privado de logs e provas', channel_types=[discord.ChannelType.text], row=0)
+        self.key = 'timeout_removal_channel_id' if removals else 'log_channel_id'
+        super().__init__(placeholder='Canal privado de remoção de timeout' if removals else 'Arquivo privado de logs e provas',
+            channel_types=[discord.ChannelType.text], row=1 if removals else 0)
 
     async def callback(self, interaction):
         await interaction.response.defer()
         try:
-            settings = await save_settings(self.panel.cog, interaction, {'log_channel_id': self.values[0].id})
+            settings = await save_settings(self.panel.cog, interaction, {self.key: self.values[0].id})
             await interaction.edit_original_response(embed=config_embed(settings), view=self.panel)
         except SecurityError as error:
             await respond(interaction, str(error), error=True)
@@ -108,8 +116,9 @@ class ConfigView(discord.ui.View):
         super().__init__(timeout=300)
         self.cog, self.owner_id = cog, owner_id
         self.add_item(LogChannelSelect(self))
-        self.add_item(PermissionSelect(self, 'ban', 1))
-        self.add_item(PermissionSelect(self, 'mute', 2))
+        self.add_item(LogChannelSelect(self, removals=True))
+        self.add_item(PermissionSelect(self, 'ban', 2))
+        self.add_item(PermissionSelect(self, 'mute', 3))
 
     async def interaction_check(self, interaction):
         if interaction.user.id == self.owner_id and is_security_owner(interaction.guild, interaction.user.id):
@@ -120,7 +129,7 @@ class ConfigView(discord.ui.View):
     async def on_error(self, interaction, error, item):
         await self.cog.cog_app_command_error(interaction, error)
 
-    @discord.ui.button(label='Editar opções e usuários', style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label='Editar opções e usuários', style=discord.ButtonStyle.primary, row=4)
     async def edit(self, interaction, button):
         await interaction.response.send_modal(ConfigModal(self, await self.cog.repo.settings(interaction.guild.id)))
 

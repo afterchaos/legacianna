@@ -57,9 +57,10 @@ class ModerationService:
         self.bot, self.repo = bot, repository
         self.case_locks = [asyncio.Lock() for _ in range(64)]
 
-    def log_channel(self, guild, settings):
-        channel = guild.get_channel(settings['log_channel_id'])
-        if not private_log_channel(guild, channel) or not channel.permissions_for(guild.me).attach_files:
+    def log_channel(self, guild, settings, action=None):
+        channel_id = (settings.get('timeout_removal_channel_id') if action == 'untimeout' else None) or settings['log_channel_id']
+        channel = guild.get_channel(channel_id)
+        if not private_log_channel(guild, channel) or (action != 'untimeout' and not channel.permissions_for(guild.me).attach_files):
             raise SecurityError('Configure um canal privado de logs acessível ao bot, com Enviar mensagens, Inserir links e Anexar arquivos.')
         return channel
 
@@ -75,7 +76,7 @@ class ModerationService:
         async with coordinator(self.bot).actor(guild.id, target_id):
             actor, settings = await self.access(guild, actor_id, action)
             me = await guild.fetch_member(self.bot.user.id)
-            channel = self.log_channel(guild, settings)
+            channel = self.log_channel(guild, settings, action)
             if action == 'unban':
                 if not me.guild_permissions.ban_members:
                     raise SecurityError('O bot precisa de Banir membros para remover banimentos.')
@@ -161,7 +162,7 @@ class ModerationService:
             latest = await self.repo.get(guild.id, case['id'])
             if latest is not None:
                 case = latest
-            channel = guild.get_channel(case.get('log_channel_id')) if case.get('log_channel_id') else self.log_channel(guild, await self.repo.settings(guild.id))
+            channel = guild.get_channel(case.get('log_channel_id')) if case.get('log_channel_id') else self.log_channel(guild, await self.repo.settings(guild.id), case['action'])
             if not private_log_channel(guild, channel):
                 raise SecurityError('Canal de registros indisponível ou público.')
             if case.get('log_message_id'):
@@ -215,7 +216,7 @@ class ModerationService:
         if actor_id == self.bot.user.id and (entry.reason or '').startswith('Legacianna Mod #'):
             return
         settings = await self.repo.settings(entry.guild.id)
-        if not settings['log_channel_id']:
+        if not (settings['log_channel_id'] or action == 'untimeout' and settings.get('timeout_removal_channel_id')):
             return
         deadline = getattr(entry.after, 'timed_out_until', None) if action == 'timeout' else None
         case = await self.repo.claim(entry.guild.id, f'audit:{entry.id}', actor_id, target_id, action,

@@ -5,7 +5,7 @@ from datetime import timedelta
 from protection.common.actions import position, timeout_allowed
 from security.policy import SecurityError, is_security_owner
 
-DEFAULTS = dict(log_channel_id=None, ban_roles=[], mute_roles=[], ban_users=[], mute_users=[],
+DEFAULTS = dict(log_channel_id=None, timeout_removal_channel_id=None, ban_roles=[], mute_roles=[], ban_users=[], mute_users=[],
     require_evidence=True, notify_dm=True)
 LABELS = dict(ban='Banimento', unban='Desbanimento', timeout='Timeout', untimeout='Remoção de timeout')
 STATUSES = dict(pending='Preparando aplicação', applied='Aplicado', preserved='Timeout maior preservado',
@@ -18,7 +18,7 @@ def validate(changes):
     for key, value in changes.items():
         if key in {'require_evidence', 'notify_dm'}:
             valid = type(value) is bool
-        elif key == 'log_channel_id':
+        elif key in {'log_channel_id', 'timeout_removal_channel_id'}:
             valid = value is None or type(value) is int and 0 < value < 2**63
         else:
             valid = isinstance(value, list) and len(value) <= 25 and all(type(item) is int and 0 < item < 2**63 for item in value)

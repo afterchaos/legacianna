@@ -201,6 +201,13 @@ class ConfigPanel(PrivateView):
         super().__init__(cog,user_id)
         self.add_item(ToggleSelect(self,settings))
 
+    @discord.ui.button(label='Ativar contenção de bots', style=discord.ButtonStyle.danger, row=3)
+    async def protect_bots(self, interaction, button):
+        await interaction.response.send_message(
+            'Ativar a proteção administrativa e de cargos em **Protegendo**, com retirada de poderes perigosos '
+            'e expulsão de bots adicionados sem autorização? A observação será desativada; permissões e hierarquia serão verificadas.',
+            view=Confirm(self.cog, interaction.user.id, self.cog.enable_bot_protection), ephemeral=True)
+
     @discord.ui.button(label='Limites combinados',row=1)
     async def numeric(self,interaction,button):
         current=await self.cog.repo.settings(interaction.guild.id)
