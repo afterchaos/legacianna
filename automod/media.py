@@ -17,6 +17,31 @@ def gif_url(value):
         return False
 
 
+def gif_permission_targets(message):
+    def provider(host):
+        return any(host == domain or host.endswith('.' + domain) for domain in ('tenor.com', 'giphy.com'))
+
+    def gif_target(host, path):
+        path = path.lower()
+        return (provider(host) and (path.startswith(('/view/', '/gifs/')) or path.endswith(('.gif', '.mp4', '.webm'))) or
+            host in {'cdn.discordapp.com', 'media.discordapp.net'} and path.endswith('.gif'))
+
+    targets = {target for target in link_targets(getattr(message, 'content', '')) if gif_target(*target)}
+    for attachment in getattr(message, 'attachments', ()):
+        if ((getattr(attachment, 'content_type', '') or '').split(';', 1)[0].strip().lower() == 'image/gif' or
+                (getattr(attachment, 'filename', '') or '').lower().endswith('.gif')):
+            targets.update(target for target in link_targets(str(getattr(attachment, 'url', ''))) if
+                target[0] in {'cdn.discordapp.com', 'media.discordapp.net'})
+    for embed in getattr(message, 'embeds', ()):
+        sources = link_targets(str(getattr(embed, 'url', '') or ''))
+        if any(gif_target(*target) for target in sources):
+            targets.update(target for target in sources if gif_target(*target))
+            for key in ('image', 'thumbnail', 'video'):
+                url = getattr(getattr(embed, key, None), 'url', None)
+                targets.update(target for target in link_targets(str(url or '')) if provider(target[0]))
+    return targets
+
+
 def animated_media(message):
     """Return GIF units and origins without counting native stickers or duplicate embeds."""
     count = 0

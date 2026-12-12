@@ -23,6 +23,9 @@ credenciais ficam no `.env`. Mantenha somente uma instância com o mesmo token.
 O sistema de níveis e XP é configurado por `/xp configurar`. Para ativação,
 arte do `/rank`, recompensas e testes, veja [docs/levels.md](docs/levels.md).
 
+Para banimentos e timeouts com provas, permissões separadas e canal privado de
+registros, use `/moderacao configurar` e veja [docs/moderation.md](docs/moderation.md).
+
 ## Comandos de segurança
 
 | Comando | Uso |

@@ -6,7 +6,7 @@ import config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-8s %(name)s %(message)s")
 
-EXTENSOES = ("cogs.protection_runtime", "cogs.security", "cogs.automod", "cogs.media", "cogs.profile", "cogs.antiraid", "cogs.security_administration", "cogs.seguranca", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo", "cogs.levels")
+EXTENSOES = ("cogs.protection_runtime", "cogs.security", "cogs.automod", "cogs.media", "cogs.profile", "cogs.antiraid", "cogs.security_administration", "cogs.seguranca", "cogs.apelidos", "cogs.status", "cogs.ia", "cogs.ensinar", "cogs.roubos", "cogs.administracao", "cogs.bemvindo", "cogs.levels", "cogs.moderation")
 
 
 class Legacianna(commands.Bot):
@@ -38,7 +38,6 @@ class Legacianna(commands.Bot):
             return
         logging.getLogger("legacianna").error("Erro no comando %s: %s", ctx.command, error)
 
-    
 def main():
     if not config.DISCORD_BOT_TOKEN:
         raise SystemExit("DISCORD_BOT_TOKEN não encontrado no .env")

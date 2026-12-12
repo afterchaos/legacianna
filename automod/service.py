@@ -13,7 +13,7 @@ import discord
 import database
 from automod.classifier import Classifier
 from protection.common.cleanup import DeferredCleanup
-from automod.media import animated_media, rich_message_text, sticker_only
+from automod.media import animated_media, gif_permission_targets, rich_message_text, sticker_only
 from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, safe_for_ai, without_links
 from security.audit import embed
 from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, SecurityError
@@ -21,6 +21,7 @@ from protection.common.actions import power_change, apply_power_change, apply_ti
 from protection.common.coordination import coordinator
 from protection.common.runtime import accepts_automod
 from protection.common.log_channels import private_log_channel, destinations
+from media_moderation.rules import permitted
 
 log = logging.getLogger('legacianna.automod')
 ACTIONS = {'pending': 'Pendente de revisão', 'observed': 'Somente registro', 'warning': 'Advertência enviada',
@@ -85,11 +86,31 @@ class AutomodService:
         targets = link_targets(rich_message_text(message)) + media_targets
         if settings.get('_antiraid_block_links') and targets:
             return Finding('links', 'light', 'Links temporariamente bloqueados pelo AntiRaid')
+        if not link_exception and targets:
+            gif_targets = await self.allowed_gif_targets(message)
+            targets = [target for target in targets if target not in gif_targets]
         if not link_exception and (any(not allowed_link(host, path, settings) for host, path in targets) or (media_count and not media_targets)):
             return Finding('links', 'light', 'GIF não autorizado' if media_count else 'Link não autorizado')
         if settings['ai_enabled']:
             return await self.classifier.classify(text)
         return None
+
+    async def allowed_gif_targets(self, message):
+        candidates = gif_permission_targets(message)
+        if not candidates:
+            return set()
+        media = self.bot.get_cog('Media') if hasattr(self.bot, 'get_cog') else None
+        if media is None or not getattr(media, 'ready', False):
+            return set()
+        try:
+            settings = await media.repo.settings(message.guild.id)
+            if not settings['enabled']:
+                return set()
+            trust = await media.repo.trust(message.guild.id, message.author.id) if settings['permissions']['gif']['trust_level'] > 0 else 0
+            return candidates if permitted(message, 'gif', settings, trust) else set()
+        except Exception as error:
+            log.warning('automod_gif_permission_unavailable guild=%s type=%s', message.guild.id, type(error).__name__)
+            return set()
 
     async def process(self, message, *, edited=False):
         if not accepts_automod(message):
