@@ -9,7 +9,7 @@ import discord
 from cogs.moderation import ConfigView, Moderation
 from moderation.evidence import MAX_FILE_BYTES, collect
 from moderation.rules import DEFAULTS, authorized, duration, target_allowed, validate
-from moderation.service import ModerationService
+from moderation.service import ModerationService, proof_embeds
 from security.policy import SecurityError
 
 
@@ -137,6 +137,24 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((stored['filename'], stored['message_url'], stored['added_by']), ('print.png', self.proof_log.jump_url, 2))
         self.repo.synced.assert_awaited_once_with(1)
         self.assertIsNotNone(self.target.timeout.await_args.args[0])
+        sent = self.channel.send.await_args.kwargs['embeds']
+        updated = self.proof_log.edit.await_args.kwargs['embeds']
+        self.assertEqual(sent[0].title, 'Caso #1 • Timeout')
+        self.assertEqual(sent[1].image.url, 'attachment://prova-1.png')
+        self.assertEqual(updated[1].image.url, 'attachment://prova-1.png')
+
+    async def test_photos_follow_case_embed_and_only_reference_their_own_message(self):
+        evidence = [dict(stored_filename='prova-1.png'), dict(stored_filename='prova-2.jpg'),
+            dict(stored_filename='prova-3.pdf')]
+        cards = proof_embeds({**self.case, 'evidence': evidence})
+        self.assertEqual(len(cards), 3)
+        self.assertIsNone(cards[0].image.url)
+        self.assertEqual([card.image.url for card in cards[1:]], ['attachment://prova-1.png', 'attachment://prova-2.jpg'])
+        evidence[0]['message_url'] = self.proof_log.jump_url
+        evidence[1]['message_url'] = 'https://discord.com/channels/1/5/200'
+        cards = proof_embeds({**self.case, 'evidence': evidence}, self.proof_log.jump_url)
+        self.assertEqual(len(cards), 2)
+        self.assertEqual(cards[1].image.url, 'attachment://prova-1.png')
 
     async def test_missing_proof_does_not_claim_or_punish(self):
         with self.assertRaises(SecurityError):

@@ -45,6 +45,18 @@ def case_embed(case):
     return card
 
 
+def proof_embeds(case, message_url=None):
+    embeds = [case_embed(case)]
+    for item in case.get('evidence') or []:
+        filename = item.get('stored_filename', '')
+        if (filename.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.gif')) and
+                item.get('message_url') == message_url):
+            image = discord.Embed(color=embeds[0].color)
+            image.set_image(url=f'attachment://{filename}')
+            embeds.append(image)
+    return embeds
+
+
 class ModerationService:
     def __init__(self, bot, repository):
         self.bot, self.repo = bot, repository
@@ -88,7 +100,7 @@ class ModerationService:
             if case is None:
                 raise SecurityError('Esta solicitação já foi registrada. Consulte o histórico antes de repetir.')
             try:
-                proof_log = await channel.send(embed=case_embed({**case, 'evidence': evidence}), files=files, allowed_mentions=discord.AllowedMentions.none())
+                proof_log = await channel.send(embeds=proof_embeds({**case, 'evidence': evidence}), files=files, allowed_mentions=discord.AllowedMentions.none())
                 stored = [dict(item, message_url=proof_log.jump_url, added_by=actor.id, request_id=request_id) for item in evidence]
                 await self.repo.set_log(case['id'], channel.id, proof_log.id, stored)
                 case.update(log_channel_id=channel.id, log_message_id=proof_log.id, evidence=stored)
@@ -156,7 +168,7 @@ class ModerationService:
                 raise SecurityError('Canal de registros indisponível ou público.')
             if case.get('log_message_id'):
                 message = channel.get_partial_message(case['log_message_id'])
-                await message.edit(embed=case_embed(case), allowed_mentions=discord.AllowedMentions.none())
+                await message.edit(embeds=proof_embeds(case, message.jump_url), allowed_mentions=discord.AllowedMentions.none())
             else:
                 message = await channel.send(embed=case_embed(case), allowed_mentions=discord.AllowedMentions.none())
                 await self.repo.set_log(case['id'], channel.id, message.id, case['evidence'])
@@ -178,8 +190,8 @@ class ModerationService:
             if not files and not source:
                 raise SecurityError('Anexe uma prova ou informe o link de uma mensagem.')
             channel = self.log_channel(guild, settings)
-            proof_case = {**case, 'reason': f'Complemento de provas • caso #{case_id}', 'source': source, 'evidence': []}
-            message = await channel.send(embed=case_embed(proof_case), files=files, allowed_mentions=discord.AllowedMentions.none())
+            proof_case = {**case, 'reason': f'Complemento de provas • caso #{case_id}', 'source': source, 'evidence': evidence}
+            message = await channel.send(embeds=proof_embeds(proof_case), files=files, allowed_mentions=discord.AllowedMentions.none())
             evidence = [dict(item, message_url=message.jump_url, added_by=actor_id, request_id=request_id, source=source) for item in evidence or [{}]]
             await self.repo.add_evidence(guild.id, case_id, evidence, request_id)
             case = await self.repo.get(guild.id, case_id)
