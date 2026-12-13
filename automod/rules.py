@@ -108,6 +108,12 @@ def link_targets(text: str) -> list[tuple[str, str]]:
     return targets
 
 
+def link_exempt(message, settings):
+    return (message.author.id in settings['users'] or message.channel.id in settings['channels'] or
+        getattr(message.channel, 'parent_id', None) in settings['channels'] or
+        any(role.id in settings['roles'] for role in getattr(message.author, 'roles', [])))
+
+
 def allowed_link(host: str, path: str, settings: dict) -> bool:
     if host in {'discord.gg', 'discord.com', 'www.discord.com', 'discordapp.com'} and (
             host == 'discord.gg' or path.startswith('/invite/')):

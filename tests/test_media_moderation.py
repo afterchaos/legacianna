@@ -370,13 +370,28 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.claim_media.await_args.args[1].source, 'review')
         self.assertEqual(self.repo.finish.await_args.args[1], 'observed')
 
-    async def test_unauthorized_qr_link_is_deleted_without_timeout(self):
+    async def test_unauthorized_qr_link_in_permitted_media_requires_review(self):
         with patch('config.MEDIA_WORKER_URL', 'https://worker.example/analyze'), patch('media_moderation.service.extract',
                 AsyncMock(return_value=([image_bytes()], '', ['https://evil.example'], False))):
             await self.service.process(self.message)
-        self.message.delete.assert_awaited_once()
+        self.message.delete.assert_not_awaited()
         self.guild.fetch_member.assert_not_awaited()
-        self.assertEqual(self.repo.finish.await_args.args[1], 'deleted')
+        self.assertEqual(self.repo.finish.await_args.args[1], 'observed')
+        self.assertTrue(self.service.log_details[1].review)
+
+    async def test_ocr_links_respect_existing_link_exceptions(self):
+        self.provider.classify.return_value = Result('partial')
+        for scope, ids in [('users', [2]), ('roles', [7]), ('channels', [3]), ('channels', [8])]:
+            with self.subTest(scope=scope, ids=ids):
+                text_settings = copy.deepcopy(TEXT_DEFAULTS)
+                text_settings[scope] = ids
+                self.author.roles = [NS(id=7)]
+                self.message.channel.parent_id = 8
+                self.service.text_repo.settings.return_value = text_settings
+                self.service.local_ocr.extract = AsyncMock(return_value='https://evil.example')
+                with patch('config.MEDIA_LOCAL_OCR_ENABLED', True):
+                    result, _, _ = await self.service.analyze_media(self.message, self.settings)
+                self.assertEqual(result.category, 'partial')
 
     async def test_confirmed_explicit_content_reuses_timeout_action(self):
         with patch('automod.service.apply_timeout', AsyncMock(return_value='applied')) as apply:

@@ -14,7 +14,7 @@ import database
 from automod.classifier import Classifier
 from protection.common.cleanup import DeferredCleanup
 from automod.media import animated_media, gif_permission_targets, rich_message_text, sticker_only
-from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, safe_for_ai, without_links
+from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, link_exempt, safe_for_ai, without_links
 from security.audit import embed
 from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, SecurityError
 from protection.common.actions import power_change, apply_power_change, apply_timeout, exempt
@@ -80,9 +80,7 @@ class AutomodService:
             return spam
         if finding:
             return finding
-        link_exception = (message.author.id in settings['users'] or message.channel.id in settings['channels'] or
-            getattr(message.channel, 'parent_id', None) in settings['channels'] or
-            any(role.id in settings['roles'] for role in getattr(message.author, 'roles', [])))
+        link_exception = link_exempt(message, settings)
         targets = link_targets(rich_message_text(message)) + media_targets
         if settings.get('_antiraid_block_links') and targets:
             return Finding('links', 'light', 'Links temporariamente bloqueados pelo AntiRaid')

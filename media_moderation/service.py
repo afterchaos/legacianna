@@ -9,7 +9,7 @@ import aiohttp
 import discord
 
 import config
-from automod.rules import Finding, DEFAULTS as TEXT_DEFAULTS, content_finding, link_targets, allowed_link, normalize
+from automod.rules import Finding, DEFAULTS as TEXT_DEFAULTS, content_finding, link_targets, allowed_link, link_exempt, normalize
 from automod.repository import AutomodRepository
 from automod.service import AutomodService, ACTIONS, SEVERITIES
 from media_moderation.files import collect, download, detect, extension, image_frames, Unverifiable
@@ -115,7 +115,7 @@ class MediaService(AutomodService):
                     findings.append((result, real, digest))
                     continue
                 targets = link_targets(text + '\n' + '\n'.join(qr))
-                if any(not allowed_link(host, path, text_settings) for host, path in targets):
+                if not link_exempt(message, text_settings) and any(not allowed_link(host, path, text_settings) for host, path in targets):
                     findings.append((Result('links', reason='Destino não autorizado encontrado por OCR ou QR; endereço ocultado', review=False), real, digest))
                     continue
                 results = []
@@ -150,6 +150,9 @@ class MediaService(AutomodService):
             if outcome is None:
                 return
             result, kind, digest = outcome
+            # OCR/QR destinations in authorized media require human review.
+            if result.category == 'links':
+                result = replace(result, review=True)
             if not result.review and hasattr(self.bot, 'dispatch'):
                 self.bot.dispatch('xp_message_rejected', message.guild.id, message.id)
             if result.category == 'partial':
