@@ -10,7 +10,7 @@ from datetime import datetime
 import discord
 
 from security.mass_protection import WINDOW, MAX_AGE, MAX_EVENTS
-from security.policy import SENSITIVE_MASK, SecurityError, is_security_owner
+from security.policy import SENSITIVE_MASK, SecurityError, is_security_owner, is_moderation_exempt
 from security.presentation import operation_fields, reference
 
 log = logging.getLogger('legacianna.security.mass_actions')
@@ -86,7 +86,7 @@ class MassActionProtection:
                 critical=True, group_key='mass_actions_unknown', observed_at=entry.created_at,
                 fields=operation_fields(target_id=target_id))
             return
-        if actor_id == self.service.bot.user.id or is_security_owner(guild, actor_id):
+        if actor_id == self.service.bot.user.id or is_moderation_exempt(guild, actor_id):
             return
         age = (discord.utils.utcnow() - entry.created_at).total_seconds()
         if age > MAX_AGE or age < -2:

@@ -13,6 +13,8 @@ class ProtectionRuntime(commands.Cog):
         self.workers = []
 
     async def cog_load(self):
+        from security.bypass import registry
+        await registry.load()
         self.bot.protection_runtime = self
         self.workers = [asyncio.create_task(self.cleaner.worker()) for _ in range(2)]
 

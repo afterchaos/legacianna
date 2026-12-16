@@ -9,7 +9,7 @@ import time
 
 import discord
 
-from security.policy import SecurityError, SENSITIVE_MASK, sensitive, is_security_owner, is_own_action
+from security.policy import SecurityError, SENSITIVE_MASK, sensitive, is_security_owner, is_own_action, is_moderation_exempt
 from security.presentation import operation_fields, reference, result_label, ACTIONS
 
 log = logging.getLogger('legacianna.security.guard')
@@ -190,7 +190,7 @@ class RoleGuard:
                  getattr(item.after, 'position', None) is not None and item.before.position != item.after.position] if cached else []
         if moves and all(
                 is_own_action(self.service.bot, getattr(item, 'user_id', None) or getattr(getattr(item, 'user', None), 'id', None))
-                or is_security_owner(guild, getattr(item, 'user_id', None) or getattr(getattr(item, 'user', None), 'id', None))
+                or is_moderation_exempt(guild, getattr(item, 'user_id', None) or getattr(getattr(item, 'user', None), 'id', None))
                 for item in moves):
             return
         async with self.repo.transaction(guild.id) as c:
@@ -323,7 +323,7 @@ class RoleGuard:
         entry = audit_entry if audit_checked else await match_structure_audit(guild, action, target_id, before, after, observed,
             **({'delays': (0, 0.25, 0.55, 1.6, 3.2)} if admin_added and settings.get('block_admin_activation', False) else {}))
         actor_id = (getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)) if entry else None
-        if is_own_action(self.service.bot, actor_id) or is_security_owner(guild, actor_id):
+        if is_own_action(self.service.bot, actor_id) or is_moderation_exempt(guild, actor_id):
             return
         event_key = ('structural', guild.id, action, target_id, entry.id, after.get('target_id')) if entry else None
         if event_key and event_key in self.seen:
@@ -342,7 +342,7 @@ class RoleGuard:
             await self.admin_activation(guild, target_id, entry, observed)
         self.audit.notify(guild.id, settings['log_channel_id'], ACTIONS.get(action, 'Alteração estrutural'),
                           'Revise as permissões e o registro de auditoria do Discord.',
-                          critical=not (entry is not None and is_security_owner(guild, actor_id)),
+                          critical=not (entry is not None and is_moderation_exempt(guild, actor_id)),
                           group_key='role_activity', observed_at=observed,
                           fields=[('Ocorrência', ACTIONS.get(action, 'Alteração de segurança'), False),
                                   ('Canal' if action == 'channel_privilege_overwrite' else 'Cargo',
@@ -352,7 +352,7 @@ class RoleGuard:
 
     async def admin_activation(self, guild, role_id, entry, observed):
         actor_id = (getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)) if entry else None
-        if actor_id is not None and (actor_id == self.service.bot.user.id or is_security_owner(guild, actor_id)):
+        if actor_id is not None and (actor_id == self.service.bot.user.id or is_moderation_exempt(guild, actor_id)):
             return
         from protection.common.runtime import structural_owner
         nuke_owns = await structural_owner(self.service.bot, guild.id) == 'antinuke'

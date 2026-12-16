@@ -6,7 +6,7 @@ from collections import OrderedDict
 
 import discord
 
-from security.policy import SecurityError, SENSITIVE_MASK, hierarchy, is_security_owner, may_restore
+from security.policy import SecurityError, SENSITIVE_MASK, hierarchy, is_security_owner, may_restore, is_moderation_exempt
 from security.presentation import operation_fields, reference, result_label
 
 
@@ -35,7 +35,7 @@ class ProtectedRoleGuard:
                     self.guard.bounded(self.states, state_key, (None, observed.timestamp()))
                     continue
                 actor_id = entry.user.id
-                if actor_id == self.service.bot.user.id or is_security_owner(member.guild, actor_id):
+                if actor_id == self.service.bot.user.id or is_moderation_exempt(member.guild, actor_id):
                     self.guard.bounded(self.states, state_key, (grant, observed.timestamp()))
                     continue
                 key = (member.guild.id, entry.id, member.id, role.id, grant, observed.timestamp())

@@ -52,7 +52,7 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
         await setup(bot)
         self.assertEqual({command.name for command in bot.tree.get_commands()},{'seguranca'})
         visible={command.name for command in bot.tree.get_command('seguranca').commands}
-        self.assertEqual(visible,{'painel','status','historico','recuperacao','emergencia','filtro'})
+        self.assertEqual(visible,{'painel','status','historico','recuperacao','emergencia','filtro','bypass'})
         await bot.remove_cog('AntiNuke')
         await bot.close()
 

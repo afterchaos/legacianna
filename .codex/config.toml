@@ -1,0 +1,10 @@
+[mcp_servers.legacianna_discord]
+command = 'D:\coisas\Backup\Projetos Programação\Legacy\.venv\Scripts\python.exe'
+args = ['-m', 'discord_mcp']
+cwd = 'D:\coisas\Backup\Projetos Programação\Legacy'
+startup_timeout_sec = 30
+tool_timeout_sec = 120
+
+[mcp_servers.legacianna_discord.env]
+DISCORD_MCP_GUILD_ID = '1312940643793895465'
+DISCORD_MCP_ENABLE_WRITES = 'false'

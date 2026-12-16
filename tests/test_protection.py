@@ -128,7 +128,8 @@ class SharedActionsTests(unittest.IsolatedAsyncioTestCase):
     async def test_runtime_cleaner_survives_automod_unload(self):
         bot = NS()
         runtime = ProtectionRuntime(bot)
-        await runtime.cog_load()
+        with patch('security.bypass.registry.load', new=AsyncMock()):
+            await runtime.cog_load()
         auto = Automod(bot)
         self.assertIs(auto.cleaner, runtime.cleaner)
         self.assertFalse(auto.owns_cleaner)
@@ -274,7 +275,7 @@ class ConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({command.name for command in bot.tree.get_commands()}, {'seguranca'})
         group = bot.tree.get_command('seguranca')
         self.assertEqual({command.name for command in group.commands},
-            {'painel', 'status', 'historico', 'emergencia', 'recuperacao', 'filtro'})
+            {'painel', 'status', 'historico', 'emergencia', 'recuperacao', 'filtro', 'bypass'})
         await bot.close()
 
     async def test_guided_views_fit_discord_component_limits(self):

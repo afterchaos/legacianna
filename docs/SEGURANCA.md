@@ -84,3 +84,39 @@ O dono do servidor e os proprietários configurados em `SECURITY_OWNER_IDS` são
 O painel de configuração é restrito aos proprietários do Security. Consultas e outras operações continuam validando seus níveis de confiança. A detecção usa os intents e permissões existentes. Conceda Gerenciar cargos e hierarquia acima dos alvos para contenção. A restauração exige Administrador. Registros precisam ser privados, com leitura, envio e embeds para o bot.
 
 Não é realizado deploy, sincronização ou teste destrutivo automaticamente. Os testes locais usam dublês de Discord e PostgreSQL.
+
+## Bypass completo para pessoas e bots
+
+Aplique `migrations/014_security_bypass.sql`, reinicie a Legacianna e execute
+`+sincronizar` no servidor para publicar o novo comando:
+
+```text
+/seguranca bypass acao:adicionar usuario:@Bot motivo:Distribuição autorizada de cargos
+/seguranca bypass acao:consultar usuario:@Bot
+/seguranca bypass acao:listar
+/seguranca bypass acao:remover usuario:@Bot motivo:Autorização encerrada
+```
+
+Somente o dono do servidor ou os IDs configurados em `SECURITY_OWNER_IDS` podem
+consultar e gerenciar bypasses. Adições e remoções exigem confirmação privada,
+com validade de 90 segundos. O seletor aceita pessoas e bots; adicionar exige que
+o usuário esteja no servidor. A remoção usa o usuário, mesmo que ele já tenha saído.
+A lista é paginada por `pagina` e contém os cadastros explícitos; proprietários
+continuam isentos pela política existente.
+
+O bypass é salvo no PostgreSQL, separado por servidor, e carregado antes dos
+módulos de proteção. Abrange mensagens, mídia, perfis, apelidos automáticos,
+AntiRaid, AntiNuke, alterações de cargos protegidos e punições manuais da moderação.
+Não concede permissões do Discord, acesso administrativo ou autoridade para
+cadastrar outras pessoas. Um bot com bypass pode distribuir cargos sem gerar
+contenção automática pelas ações identificadas como dele.
+
+Adicionar e remover gera registro em `security_logs`, com autor, alvo e motivo,
+visível em `/seguranca historico origem:cargos`. Mudanças passam a valer no processo
+atual após confirmação e persistem após reiniciar. Punições anteriores não são
+desfeitas, e um lockdown geral ainda pode restringir os canais usados pelo membro.
+Ações cuja autoria não pôde ser comprovada mantêm o tratamento existente.
+
+Sem a migration 014, somente o cadastro de bypass fica indisponível; as proteções
+existentes continuam funcionando. Não adicione bots em `SECURITY_OWNER_IDS` para
+substituir este cadastro: essa lista também concede autoridade administrativa.

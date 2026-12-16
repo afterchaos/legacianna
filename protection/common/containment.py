@@ -8,7 +8,7 @@ from time import monotonic
 import discord
 
 from antiraid.repository import decoded
-from security.policy import SENSITIVE_MASK, SecurityError, is_security_owner
+from security.policy import SENSITIVE_MASK, SecurityError, is_security_owner, is_moderation_exempt
 from protection.common.actions import power_change, apply_power_change, apply_timeout, exempt
 from protection.common.coordination import coordinator
 
@@ -34,7 +34,7 @@ class AttackerContainment:
         return row
 
     async def apply(self, member, settings, state):
-        if is_security_owner(member.guild, member.id):
+        if is_moderation_exempt(member.guild, member.id):
             return None
         if not settings['enabled'] or settings['observe']:
             return None

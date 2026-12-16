@@ -14,7 +14,7 @@ from security.administration.rules import classify, changed_fields, detect, Dete
 from protection.common.coordination import coordinator
 from protection.common import lockdown
 from protection.common.journal import ActionJournal
-from security.policy import SecurityError, SENSITIVE_MASK, is_security_owner
+from security.policy import SecurityError, SENSITIVE_MASK, is_security_owner, is_moderation_exempt
 
 log = logging.getLogger('legacianna.antinuke')
 
@@ -64,7 +64,7 @@ class AntiNukeService:
             return
         guild = entry.guild
         actor = getattr(entry, 'user_id', None) or getattr(getattr(entry, 'user', None), 'id', None)
-        if actor == self.bot.user.id or is_security_owner(guild, actor):
+        if actor == self.bot.user.id or is_moderation_exempt(guild, actor):
             return
         now = discord.utils.utcnow()
         occurred = getattr(entry, 'created_at', now)
@@ -218,6 +218,8 @@ class AntiNukeService:
     async def effect(self, guild, actor, incident, operation, target_id):
         """Persist intent before optional API operations. Uncertain effects require manual review."""
         async with coordinator(self.bot).actor(guild.id, actor):
+            if is_moderation_exempt(guild, actor) or (operation != 'webhook' and is_moderation_exempt(guild, target_id)):
+                return False
             me = await guild.fetch_member(self.bot.user.id)
             if operation == 'webhook':
                 target = await self.bot.fetch_webhook(target_id)

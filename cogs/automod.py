@@ -16,7 +16,7 @@ from protection.common.runtime import cleaner_for, accepts_automod
 from automod.rules import DEFAULTS, LIMITS, validate_settings
 from automod.service import AutomodService, private_log_channel, ACTIONS, CATEGORIES, SEVERITIES
 from cogs.security import acknowledge, respond
-from security.policy import is_security_owner
+from security.policy import is_security_owner, is_moderation_exempt
 
 log = logging.getLogger('legacianna.automod')
 SECTIONS = {
@@ -209,7 +209,7 @@ class Automod(commands.GroupCog, group_name='automod', group_description='Modera
                 self.action_queue.task_done()
 
     def enqueue(self, message, edited=False):
-        if message.guild and is_security_owner(message.guild, message.author.id):
+        if message.guild and is_moderation_exempt(message.guild, message.author.id):
             return
         if self.ready and accepts_automod(message):
             if self.service.fast_cleanup(message, edited=edited):

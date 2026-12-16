@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 import discord
 from antiraid.repository import decoded
-from security.policy import SecurityError, SENSITIVE_MASK, is_security_owner
+from security.policy import SecurityError, SENSITIVE_MASK, is_security_owner, is_moderation_exempt
 from protection.common.permissions import BLOCKED, restore_fields
 log = logging.getLogger("legacianna.antiraid")
 
@@ -131,7 +131,7 @@ class QuarantineService:
 
 
     async def quarantine(self, member, settings, state, *, review, reason, effective_permissions=None):
-        if is_security_owner(member.guild, member.id):
+        if is_moderation_exempt(member.guild, member.id):
             return
         guild = member.guild
         row = await self.repo.quarantine(guild.id, member.id)
@@ -223,7 +223,7 @@ class QuarantineService:
 
 
     async def rejoin(self, member, settings, row):
-        if is_security_owner(member.guild, member.id):
+        if is_moderation_exempt(member.guild, member.id):
             return
         guild = member.guild
         role = guild.get_role(row['role_id'])

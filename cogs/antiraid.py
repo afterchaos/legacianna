@@ -16,7 +16,7 @@ from antiraid.service import AntiRaidService
 from antiraid.urgent import UrgentProtection
 from protection.recovery import TemplateRecovery, TEMPLATE_CODE
 from cogs.security import acknowledge, respond
-from security.policy import SecurityError, owner, is_security_owner
+from security.policy import SecurityError, owner, is_security_owner, is_moderation_exempt
 from security.audit import embed
 from protection import VERSION as PROTECTION_VERSION
 
@@ -224,7 +224,7 @@ class AntiRaid(commands.GroupCog, group_name='antiraid', group_description='Prot
         if not self.ready:
             return
         actor_id = item.id if kind == 'join' else item.author.id
-        if is_security_owner(item.guild, actor_id):
+        if is_moderation_exempt(item.guild, actor_id):
             return
         try:
             self.queue.put_nowait((item, kind, monotonic()))

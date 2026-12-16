@@ -15,7 +15,7 @@ from protection.recovery.snapshots import Snapshots
 from protection.recovery.snapshot_restore import SnapshotRestore
 from cogs.ui.security.administration import ConfigPanel, LimitsPanel, Confirm
 from protection.common.interactions import acknowledge, respond
-from security.policy import SecurityError, owner, is_security_owner
+from security.policy import SecurityError, owner, is_security_owner, is_moderation_exempt
 
 log=logging.getLogger('legacianna.antinuke')
 
@@ -125,7 +125,7 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
     async def on_audit_log_entry_create(self,entry):
         self.restore_engine.audit(entry)
         actor=getattr(entry,'user_id',None) or getattr(getattr(entry,'user',None),'id',None)
-        if is_security_owner(entry.guild, actor):
+        if is_moderation_exempt(entry.guild, actor):
             return
         if not self.ready or not classify(entry) or actor == getattr(getattr(self.bot,'user',None),'id',None) and actor is not None:
             return
@@ -157,7 +157,7 @@ class AntiNuke(commands.GroupCog, group_name='antinuke', group_description='Prot
                             await self.on_audit_log_entry_create(entry)
                         if len(entries)==100 and any(
                             (getattr(e,'user_id',None) or getattr(getattr(e,'user',None),'id',None)) != self.bot.user.id
-                            and not is_security_owner(guild, getattr(e,'user_id',None) or getattr(getattr(e,'user',None),'id',None))
+                            and not is_moderation_exempt(guild, getattr(e,'user_id',None) or getattr(getattr(e,'user',None),'id',None))
                             for e in entries):
                             self.overflow[guild.id]=discord.utils.utcnow()
                             await self.service.notify(guild,settings,'AntiNuke • auditoria incompleta',

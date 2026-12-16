@@ -73,6 +73,53 @@ class Seguranca(commands.GroupCog, group_name='seguranca', group_description='Ce
         await interaction.followup.send(embed=view.card(interaction.guild, settings), view=view,
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
+    @app_commands.command(name='bypass', description='Gerenciar isenção completa de moderação para pessoas e bots')
+    @app_commands.choices(acao=options([('adicionar', 'Adicionar bypass'), ('remover', 'Remover bypass'),
+                                      ('listar', 'Listar bypasses'), ('consultar', 'Consultar usuário')]))
+    async def bypass(self, interaction: discord.Interaction, acao: str, usuario: discord.User | None = None,
+                     motivo: str = '', pagina: app_commands.Range[int, 1, 10000] = 1):
+        owner(interaction.guild, interaction.user.id)
+        from security.bypass import registry
+        from security.policy import is_moderation_exempt
+        from cogs.ui.security.bypass import BypassConfirmation
+        entries = registry.entries(interaction.guild.id)
+        if acao == 'listar':
+            pages = max(1, (len(entries) + 9) // 10)
+            if pagina > pages:
+                raise SecurityError(f'Escolha uma página entre 1 e {pages}.')
+            lines = [f'<@{row["user_id"]}> (`{row["user_id"]}`)' for row in entries[(pagina-1)*10:pagina*10]]
+            await respond(interaction, '\n'.join(lines) + f'\nPágina {pagina}/{pages}. Total: {len(entries)}. '
+                          'Proprietários já são isentos e não entram nesta lista.', title='Bypass de moderação')
+            return
+        if usuario is None:
+            raise SecurityError('Selecione uma pessoa ou bot.')
+        if acao == 'consultar':
+            active = is_moderation_exempt(interaction.guild, usuario.id)
+            await respond(interaction, f'Usuário `{usuario.id}`: bypass {"ativo" if active else "inativo"}.')
+            return
+        if acao not in {'adicionar', 'remover'}:
+            raise SecurityError('Escolha adicionar, remover, listar ou consultar.')
+        reason = motivo.strip()
+        if not 3 <= len(reason) <= 300:
+            raise SecurityError('Informe um motivo de 3 a 300 caracteres.')
+        if is_security_owner(interaction.guild, usuario.id):
+            raise SecurityError('Proprietários já são isentos; não precisam de bypass adicional.')
+        enabled = acao == 'adicionar'
+        if enabled:
+            await interaction.guild.fetch_member(usuario.id)
+        async def apply(source):
+            if enabled:
+                await source.guild.fetch_member(usuario.id)
+            await registry.change(source.guild, source.user.id, usuario.id, enabled, reason)
+            await respond(source, f'Bypass {"adicionado" if enabled else "removido"} para `{usuario.id}` neste servidor.')
+        await interaction.followup.send(
+            f'Confirmar **{acao} bypass completo** para <@{usuario.id}> (`{usuario.id}`)?\n'
+            'O bypass impede detecções e punições automáticas e punições manuais de moderação. '
+            'Não concede acesso administrativo nem desfaz punições anteriores.\n'
+            f'Motivo: {discord.utils.escape_markdown(reason)}',
+            view=BypassConfirmation(interaction.user.id, apply), ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none())
+
     @app_commands.command(name='status', description='Mostrar modos, configuração incompleta, filas e incidente atual')
     async def status(self, interaction: discord.Interaction, detalhado: bool = False):
         cogs = self.configuration.components()
@@ -333,7 +380,7 @@ async def setup(bot):
         bot.tree.remove_command(name)
     group = bot.tree.get_command('seguranca')
     # Settings and member actions remain callable by the private console.
-    visible = {'painel', 'status', 'historico', 'emergencia', 'recuperacao', 'filtro'}
+    visible = {'painel', 'status', 'historico', 'emergencia', 'recuperacao', 'filtro', 'bypass'}
     for command in list(group.commands):
         if command.name not in visible:
             group.remove_command(command.name)

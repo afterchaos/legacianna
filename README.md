@@ -26,6 +26,11 @@ arte do `/rank`, recompensas e testes, veja [docs/levels.md](docs/levels.md).
 Para banimentos e timeouts com provas, permissões separadas e canal privado de
 registros, use `/moderacao configurar` e veja [docs/moderation.md](docs/moderation.md).
 
+## Discord MCP
+
+Para integrar o Codex ao Discord, consulte [o guia do MCP](docs/DISCORD_MCP.md).
+O processo independente usa REST e inicia com escritas desativadas.
+
 ## Comandos de segurança
 
 | Comando | Uso |

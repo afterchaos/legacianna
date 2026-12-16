@@ -1,0 +1,1 @@
+"""Standalone Discord administration MCP."""

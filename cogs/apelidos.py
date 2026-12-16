@@ -6,6 +6,7 @@ import discord
 from discord.ext import commands
 
 import config
+from security.policy import has_moderation_bypass
 
 log = logging.getLogger("legacianna.apelidos")
 
@@ -26,7 +27,7 @@ class Apelidos(commands.Cog):
         self.bot = bot
 
     async def ajustar(self, member: discord.Member):
-        if member.bot:
+        if member.bot or has_moderation_bypass(member.guild, member.id):
             return
         novo = calcular_novo_nome(member.nick)
         if not novo or novo == member.nick:

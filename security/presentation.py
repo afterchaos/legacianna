@@ -5,6 +5,8 @@ import discord
 
 PAGE_SIZE = 10
 ACTIONS = {
+    'bypass_added': 'Bypass de moderação adicionado',
+    'bypass_removed': 'Bypass de moderação removido',
     'protection_config': 'Configuração da central de segurança',
     'managed_bot_power_containment': 'Poderes de bot gerenciado retirados',
     'antiraid_attacker_containment': 'Contenção de atacante • AntiRaid',

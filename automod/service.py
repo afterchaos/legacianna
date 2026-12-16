@@ -16,7 +16,7 @@ from protection.common.cleanup import DeferredCleanup
 from automod.media import animated_media, gif_permission_targets, rich_message_text, sticker_only
 from automod.rules import Finding, SpamTracker, content_finding, link_targets, allowed_link, link_exempt, safe_for_ai, without_links
 from security.audit import embed
-from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, SecurityError
+from security.policy import is_security_owner, sensitive, SENSITIVE_MASK, SecurityError, is_moderation_exempt
 from protection.common.actions import power_change, apply_power_change, apply_timeout, exempt
 from protection.common.coordination import coordinator
 from protection.common.runtime import accepts_automod
@@ -113,7 +113,7 @@ class AutomodService:
     async def process(self, message, *, edited=False):
         if not accepts_automod(message):
             return
-        if is_security_owner(message.guild, message.author.id):
+        if is_moderation_exempt(message.guild, message.author.id):
             return
         settings = await self.repo.settings(message.guild.id)
         if not settings['enabled']:
@@ -173,7 +173,7 @@ class AutomodService:
         return True
 
     def fast_cleanup(self, message, *, edited=False):
-        if is_security_owner(message.guild, message.author.id):
+        if is_moderation_exempt(message.guild, message.author.id):
             return False
         settings = self.repo.peek_settings(message.guild.id)
         if not settings or not settings['enabled'] or settings['observe'] or self.cleaner is None:
@@ -209,7 +209,7 @@ class AutomodService:
         return current
 
     async def finish_action(self, job):
-        if is_security_owner(job[0].guild, job[0].author.id):
+        if is_moderation_exempt(job[0].guild, job[0].author.id):
             if isinstance(job[5], DeferredCleanup):
                 job[5].cancel()
             return
@@ -317,7 +317,7 @@ class AutomodService:
              'changes': [{'role_id': role.id, 'resource': change.resource, 'original': change.original,
                           'applied': change.applied} for role, change in removable]})
         for role, change in sorted(removable, key=lambda item: item[0].position, reverse=True):
-            if is_security_owner(guild, user_id):
+            if is_moderation_exempt(guild, user_id):
                 result['status'] = 'owner_exempt'
                 break
             try:

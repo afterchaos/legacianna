@@ -7,7 +7,7 @@ import time
 
 import discord
 
-from security.policy import SecurityError, hierarchy, is_security_owner
+from security.policy import SecurityError, hierarchy, is_security_owner, is_moderation_exempt
 from security.presentation import operation_fields, reference
 
 WINDOW = 15
@@ -44,7 +44,7 @@ class MassRoleProtection:
                 unknown.append({'role_id': role.id, 'grant': grant})
                 continue
             actor_id = entry.user.id
-            if actor_id == self.service.bot.user.id or is_security_owner(member.guild, actor_id):
+            if actor_id == self.service.bot.user.id or is_moderation_exempt(member.guild, actor_id):
                 continue
             event = (entry.id, member.id, role.id, grant, observed.timestamp())
             grouped.setdefault(actor_id, []).append(event)

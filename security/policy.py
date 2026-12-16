@@ -32,6 +32,15 @@ def is_security_owner(guild: discord.Guild, actor_id: int) -> bool:
     )
 
 
+def has_moderation_bypass(guild: discord.Guild, user_id: int | None) -> bool:
+    from security.bypass import registry
+    return registry.contains(getattr(guild, 'id', None), user_id)
+
+
+def is_moderation_exempt(guild: discord.Guild, user_id: int | None) -> bool:
+    return is_security_owner(guild, user_id) or has_moderation_bypass(guild, user_id)
+
+
 def owner(guild: discord.Guild, actor_id: int) -> None:
     if not is_security_owner(guild, actor_id):
         raise SecurityError('Somente o dono do servidor ou um proprietário configurado do Security pode realizar esta operação.')

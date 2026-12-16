@@ -3,7 +3,7 @@ import re
 from datetime import timedelta
 
 from protection.common.actions import position, timeout_allowed
-from security.policy import SecurityError, is_security_owner
+from security.policy import SecurityError, is_security_owner, is_moderation_exempt
 
 DEFAULTS = dict(log_channel_id=None, timeout_removal_channel_id=None, ban_roles=[], mute_roles=[], ban_users=[], mute_users=[],
     require_evidence=True, notify_dm=True)
@@ -54,8 +54,8 @@ def reason_text(reason):
 
 
 def target_allowed(guild, actor, target, me, action):
-    if target.id in {actor.id, me.id} or is_security_owner(guild, target.id):
-        raise SecurityError('Você não pode punir a si mesmo, este bot ou um proprietário protegido.')
+    if target.id in {actor.id, me.id} or is_moderation_exempt(guild, target.id):
+        raise SecurityError('Você não pode punir a si mesmo, este bot ou um membro com isenção de moderação.')
     if position(me.top_role) <= position(target.top_role):
         raise SecurityError('O alvo precisa estar abaixo do cargo mais alto do bot.')
     if actor.id != guild.owner_id and position(actor.top_role) <= position(target.top_role):

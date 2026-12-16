@@ -21,7 +21,7 @@ from media_moderation.rules import Result
 from media_moderation.service import child_suspected
 from protection.common.log_channels import private_log_channel
 from security.audit import embed
-from security.policy import is_security_owner
+from security.policy import is_security_owner, is_moderation_exempt, has_moderation_bypass
 
 log = logging.getLogger('legacianna.profile')
 DEFAULTS = dict(enabled=False, observe=True, images_enabled=True, rename=True, notify=True,
@@ -173,6 +173,8 @@ class ProfileService:
         return result
 
     async def scan(self, member, *, manual=False):
+        if has_moderation_bypass(member.guild, member.id):
+            return 'Usuário possui bypass completo de moderação.'
         async with self.lock:
             settings = await self.repo.settings(member.guild.id)
             if not settings['enabled']:
@@ -228,7 +230,7 @@ class ProfileService:
             for field, result in findings:
                 value = names[field] if field in names else str(assets.get(field))
                 fingerprint = hashlib.sha256(json.dumps([settings, text_settings, field, value, asdict(result)], sort_keys=True).encode()).hexdigest()
-                observed = settings['observe'] or is_security_owner(member.guild, member.id)
+                observed = settings['observe'] or is_moderation_exempt(member.guild, member.id)
                 number = await self.repo.claim(member, field, fingerprint, result, observed)
                 if number is None:
                     continue
@@ -239,7 +241,7 @@ class ProfileService:
                     await self.repo.finish(number, 'member_unavailable', False, observed)
                     reports.append((number, field, result, 'member_unavailable', False))
                     continue
-                observed = observed or not current['enabled'] or current['observe'] or excluded(target, current) or is_security_owner(member.guild, target.id)
+                observed = observed or not current['enabled'] or current['observe'] or excluded(target, current) or is_moderation_exempt(member.guild, target.id)
                 stale = field in names and names[field] != (getattr(target, field, None) or '')
                 if field in assets:
                     if field == 'banner':

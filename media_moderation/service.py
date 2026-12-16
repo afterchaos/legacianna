@@ -18,7 +18,7 @@ from media_moderation.rules import Result, permitted, unverified, VISUAL_CATEGOR
 from media_moderation.worker_client import extract
 from media_moderation.ocr import LocalOCR
 from security.audit import embed
-from security.policy import is_security_owner
+from security.policy import is_security_owner, is_moderation_exempt, has_moderation_bypass
 from protection.common.log_channels import private_log_channel
 
 log = logging.getLogger('legacianna.media')
@@ -142,6 +142,8 @@ class MediaService(AutomodService):
             x[0].category not in {'partial', 'unverified'}, x[0].category == 'unverified', x[0].score or 0)) if findings else None
 
     async def process(self, message, *, edited=False):
+        if has_moderation_bypass(message.guild, message.author.id):
+            return
         async with self.analysis_lock:
             settings = await self.repo.settings(message.guild.id)
             if not settings['enabled']:
@@ -161,14 +163,14 @@ class MediaService(AutomodService):
             if result.category in {'unverified', 'child_safety'} and settings['unverified'] == 'delete':
                 review_only = False
             finding = Finding(result.category, result.severity, result.reason, 'review' if review_only else 'ai' if result.score is not None else 'rules')
-            claim_settings = {**settings, 'observe': settings['observe'] or review_only or is_security_owner(message.guild, message.author.id)}
+            claim_settings = {**settings, 'observe': settings['observe'] or review_only or is_moderation_exempt(message.guild, message.author.id)}
             claim = await self.repo.claim_media(message, finding, claim_settings, result, kind, digest)
             if claim is None:
                 return
             number, count = claim
             # Retain metadata only for logs; do not retain media or OCR in action jobs.
             self.log_details = (number, result, kind, digest)
-            if is_security_owner(message.guild, message.author.id):
+            if is_moderation_exempt(message.guild, message.author.id):
                 await self.repo.mark_observed(number)
                 await self.repo.finish(number, 'observed', False)
                 await self.send_log(message, settings, finding, number, 'observed', False)
@@ -176,6 +178,8 @@ class MediaService(AutomodService):
             await self.finish_action((message, claim_settings, finding, number, count, None))
 
     async def finish_action(self, job):
+        if has_moderation_bypass(job[0].guild, job[0].author.id):
+            return
         # A deletion for unverified media must never escalate into a timeout.
         message, settings, finding, number, count, deletion = job
         if finding.category in {'unverified', 'child_safety'} and finding.source != 'review':

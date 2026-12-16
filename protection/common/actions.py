@@ -2,11 +2,11 @@ from dataclasses import dataclass
 
 import discord
 
-from security.policy import SecurityError, is_security_owner
+from security.policy import SecurityError, is_security_owner, is_moderation_exempt
 
 
 def exempt(guild, user_id, bot_id, *, source):
-    return user_id == bot_id or is_security_owner(guild, user_id)
+    return user_id == bot_id or is_moderation_exempt(guild, user_id)
 
 
 def position(role):
@@ -39,7 +39,7 @@ async def apply_power_change(target, role, change, *, reason):
 
 
 def timeout_allowed(guild, target, me):
-    return (target.id != guild.owner_id and not getattr(target, 'bot', False)
+    return (not is_moderation_exempt(guild, target.id) and target.id != guild.owner_id and not getattr(target, 'bot', False)
         and not target.guild_permissions.administrator and me is not None
         and me.guild_permissions.moderate_members and position(me.top_role) > position(target.top_role))
 
